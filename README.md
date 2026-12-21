@@ -2,7 +2,7 @@
 
 基于 [Sfumato `tela`](https://github.com/sfumato-ai/tela) 与 **MiniMax-H3** 的本地视频生成 Web 工作台。
 
-后端仅使用 Python 标准库（零第三方依赖），前端采用原生 HTML / CSS / JavaScript（无需构建工具），支持人物参考（Ref2VA）、首帧图生视频（I2V）、文生视频（T2V）、多段逐段续写、参考图与姿态库管理、任务队列、历史作品断点续跑与工作室播放器。
+后端仅使用 Python 标准库（零第三方依赖），前端采用原生 HTML / CSS / JavaScript（无需构建工具），支持人物参考（Ref2VA）、首帧图生视频（I2V）、文生视频（T2V）、多段逐段续写、参考图与姿态库管理、按参考图绑定音色、AI 辅助生成符合 MiniMax-H3 规范的提示词、任务队列、历史作品断点续跑与工作室播放器。
 
 ---
 
@@ -12,23 +12,31 @@
   - **人物参考（Ref2VA）**：支持最多 8 张参考图（`<Picture 1>` / `<Subject 1>` …），搭配 Pika 6 步加速，支持多人物与姿势参考。
   - **首帧图生视频（I2V）**：上传首帧图驱动画面运动（FL2VA + Turbo 8 步加速）。
   - **文生视频（T2V）**：纯文本生成视频与音频。
-- **参考图片库与姿态库**
-  - 拖拽 / 批量上传、替换指定槽位（保持 `<Picture N>` 顺序不变）、排序与删除保护（阻止删除运行中或排队任务正在使用的图片）。
-  - 支持自定义图片分类、常用分类置顶（★）、按分类批量添图与隐私「隐藏图片」模式。
+- **参考图片库、大图预览与姿态库**
+  - 拖拽 / 批量上传、替换指定槽位（保持 `<Picture N>` 顺序不变）、排序与删除/替换占用保护（阻止修改运行中或排队任务正在使用的图片）。
+  - 支持自定义图片分类、常用分类置顶（★）、按分类批量添图、分类筛选记忆、**参考图大图预览（缩放 / 左右切换 / 快捷绑定音色）**与隐私「隐藏图片」模式（全弹窗联动遮罩）。
   - 支持对接本地姿态库（`TELA_POSELIB_DIR`），按体系 / 分类 / 关键词与多视角筛选并一键导入。
+- **按参考图绑定音色（音色管理）**
+  - 支持上传 WAV / MP3 / M4A / AAC / FLAC / OGG 音频到音色库并在弹框内试听管理（删除时自动校验任务占用）。
+  - 任意参考图均可单独绑定音色；Ref2VA 渲染时自动按 `<Subject N>` 注入 `<Audio N>` 音色绑定，未绑定图片保持 AI 自动音色。
+- **AI 生成提示词（MiniMax-H3 规范引擎）**
+  - 对接任意 OpenAI 兼容接口（配置保存在本地 `ui/ai_config.json`，支持环境变量覆盖），支持「AI 生成整体描述 / 分段描述」与「整组 / 单段生成或局部修改提示词」。
+  - 内置 **MiniMax-H3 规范与防变形/防手脚畸形规则**：自动带入各段参考图、音色、时长（含 `17k+5` 帧网格换算）与衔接方式；提供「标准 H3 规范 / 单镜头连续 POV / 电影感多镜头叙事」预设；支持按关键词轻量化检索本地参考库（`.md` / `.txt` 词库与 7860 `.json` 范例）。
+  - 生成后自动执行 **H3 规范校验**（字段完整性与顺序、`[Shot 1]` 与切镜时间戳、悬空 `<Picture N>`、正文语言规范、负面防畸形词与输出截断检测），支持一键应用到编辑区或导出 7860 兼容 `.json`。
 - **多段生成与逐段续写（最多 20 段）**
-  - 支持「每段独立」或「段间续写（自动取上一段末尾 39 帧衔接并裁除锁定前缀）」，以及自动拼接成片 / 仅分段输出。
+  - 支持「每段独立」或「段间续写（自动取上一段末尾 39 帧衔接并裁除锁定前缀）」，以及自动拼接成片 / 仅分段输出；分段与拼接均采用临时文件原子落盘，失败/取消不留损坏半成品。
   - 支持从历史成片作为「续写源」继续延展。
   - **一键使用主参考图（按位置替换 / 前置插入）**：可视化选择主参考图哪几个位置替换分段哪些位置，自动识别各段不同的姿势槽位避免误覆盖，并提供实时「替换前 → 替换后」预览。
 - **提示词管理与导入导出**
-  - 内置常用模板、支持按模式过滤的提示词库（保存 / 另存为 / 删除）与放大编辑弹窗。
-  - 支持导入 UTF-8 编码的 `.txt`（`--- 第N段 ---` 分段）与 `.json`（含全局参考图、分段参考图、帧数与续写参数），自动校验缺失图片并给出位置提示。
+  - 内置常用模板、支持按模式过滤的提示词库（保存 / 另存为 / 删除）、主提示词实时字数统计与一键复制、放大编辑弹窗（支持 `Ctrl+Enter` 快捷应用）与随机种子一键生成（🎲）。
+  - 支持导入 UTF-8 编码的 `.txt`（`--- 第N段 ---` 分段）与 `.json`（含全局参考图、分段参考图、帧数与续写参数），缺失图片保留原槽位占位并给出位置提示。
 - **队列、历史与工作室播放器**
-  - **生成队列 & 删除列表**：支持排队、调整顺序、编辑任务提示词/参考图、移入删除列表与恢复。
-  - **历史作品**：支持查看/编辑历史提示词、导入到编辑区、未完成分段任务「继续生成」、一键「再生成一份」、后期「拼接分段」、自定义重命名与定位输出目录。
-  - **内置播放器**：支持逐帧步进（`←`/`→` 或 `,`/`.`）、倍速、循环（`L`）、静音（`M`）、大屏影院模式（`F`）、截取当前帧保存 PNG 或直接加入参考图库、分段播放列表与「以此续写」。
-- **GPU 监控日志**
-  - 渲染期间通过 `nvidia-smi` 定时采样并记录到 `cache/gpu/<job_id>.csv`，任务结束自动输出 GPU 利用率、显存峰值与 PCIe 链路汇总。
+  - **生成队列 & 删除列表**：支持排队、调整顺序、编辑任务提示词/参考图、移入删除列表与恢复（`ui/trash.json` 持久化）。
+  - **历史作品**：支持实时关键词搜索、按类型筛选、查看/编辑历史提示词（自动剥离音色注入块）、导入到编辑区、未完成分段任务「继续生成」、一键「再生成一份」、后期「拼接分段」、自定义重命名与定位输出目录。
+  - **内置播放器**：支持收起/展开并记忆状态、逐帧步进（`←`/`→` 或 `,`/`.`）、倍速、循环（`L`）、静音（`M`）、大屏影院模式（`F`）、截取当前帧保存 PNG 或直接加入参考图库、分段播放列表与「以此续写」。
+- **运行日志与 GPU 监控**
+  - **分级轮转日志**：服务主日志写入 `cache/logs/tela-studio.log`，警告与错误写入 `cache/logs/error.log`，单任务日志归档至 `cache/logs/jobs/`，并捕获未处理线程异常。
+  - **GPU 监控日志**：渲染期间通过 `nvidia-smi` 定时采样并记录到 `cache/gpu/<job_id>.csv`，任务结束自动输出 GPU 利用率、显存峰值与 PCIe 链路汇总。
 
 ---
 
@@ -70,6 +78,11 @@ python ui/server.py
 | `TELA_GUI_OPEN_BROWSER` | 设为 `1` 时启动后自动打开浏览器 | 未开启 |
 | `TELA_GUI_NO_BROWSER` | 设为 `1` 时强制不自动打开浏览器 | 未设置 |
 | `TELA_POSELIB_DIR` | 本地姿态库目录路径 | `D:\AI\姿态库` |
+| `TELA_LOG_LEVEL` | 后端运行日志级别（`DEBUG` / `INFO` / `WARNING` / `ERROR`） | `INFO` |
+| `TELA_AI_BASE_URL` | AI 提示词生成接口地址（优先于 `ui/ai_config.json`） | `https://api.initapi.ai/v1` |
+| `TELA_AI_API_KEY` | AI 接口密钥（优先于 `ui/ai_config.json`，不写盘） | 未设置 |
+| `TELA_AI_MODEL` | AI 生成模型名称 | `deepseek-v4.1-flash-abliterated` |
+| `TELA_AI_REF_DIRS` | 本地参考库目录列表（分号或换行分隔） | 未设置 |
 
 > 其他默认路径与采样参数见 `ui/studio/config.py`（如 `COMFY_MODELS`、窗口参数 `WINDOW_*`、帧数上限 `MAX_FRAMES` 等）。
 
@@ -109,20 +122,26 @@ python ui/server.py
 │   ├── prompt_import_template.json    # JSON 提示词导入示例
 │   ├── studio/                        # 后端业务模块（Python 标准库）
 │   │   ├── app.py                     # HTTP 服务启动与单实例检测
-│   │   ├── http_handler.py            # 请求响应与路由分发
+│   │   ├── http_handler.py            # 请求响应、JSON 校验与路由分发
+│   │   ├── logging_setup.py           # 轮转运行日志、错误日志与异常钩子
 │   │   ├── config.py                  # 路径、模型与窗口参数常量
 │   │   ├── state.py                   # 运行时共享状态（当前任务 / 队列 / 删除列表）
 │   │   ├── job.py / job_queue.py      # 任务模型、进度解析与队列调度
-│   │   ├── runner.py / command.py     # 渲染执行与 tela render 命令构造
+│   │   ├── runner.py / command.py     # 渲染执行（原子落盘）与 tela render 命令构造
 │   │   ├── media.py / gpu.py          # ffprobe/ffmpeg 裁剪拼接与 GPU 监控
 │   │   ├── history.py / history_prompt.py  # 历史清单、提示词编辑与续跑/再生成
 │   │   ├── prompts.py / titles.py     # 提示词库与自定义标题持久化
+│   │   ├── trash_store.py             # 删除列表本地 JSON 持久化（ui/trash.json）
 │   │   ├── uploads.py / poselib.py    # 参考图分类元数据与本地姿态库检索导入
+│   │   ├── voice_refs.py              # 音色库管理、图片-音色绑定与提示词注入/剥离
+│   │   ├── ai_prompt.py               # AI 提示词与分镜描述生成（OpenAI 兼容接口）
+│   │   ├── ai_h3_rules.py             # MiniMax-H3 规范、防变形约束与输出校验
+│   │   ├── ai_ref_library.py          # 本地提示词参考库与 7860 范例轻量化检索
 │   │   ├── importer.py / doctor.py    # JSON 导入解析与环境检测
-│   │   └── routes/                    # HTTP 路由按业务拆分（state / jobs / history / prompts / uploads / poselib / system / static）
+│   │   └── routes/                    # HTTP 路由按业务拆分（state / jobs / history / prompts / uploads / voice / ai / poselib / system / static / assets）
 │   └── static/
-│       ├── css/                       # 拆分样式表（base / modal / polish / photos / dialogs）
-│       └── js/                        # 拆分前端脚本（core / dialogs / photos / photo-manager / poselib / segment-photos / seg-apply-main / prompts / import / player / queue / render / history / main）
+│       ├── css/                       # 拆分样式表（base / modal / polish / photos / dialogs / voice-ref / photo-preview / ai-prompt / studio-theme）
+│       └── js/                        # 拆分前端脚本（core / dialogs / photos / photo-manager / poselib / segment-photos / seg-apply-main / prompts / import / player / queue / voice-ref / photo-preview / ai-prompt / render / history / main）
 ├── presets/                           # tela CLI 预设参数（default / anyflow2 / ideogram4.6 / viggle-remake）
 ├── tela-gui.cmd                       # Windows GUI 快捷启动脚本
 ├── render-ref.cmd                     # Windows CLI 人物参考渲染脚本
