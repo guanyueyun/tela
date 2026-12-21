@@ -25,6 +25,7 @@ MAX_FRAMES = 651
 MAX_CHAIN = 20
 SEG_DIR = OUT_DIR / "segments"
 TITLES_FILE = OUT_DIR / ".titles.json"
+TRASH_FILE = UI_DIR / "trash.json"
 POSELIB_DIR = Path(os.environ.get("TELA_POSELIB_DIR", r"D:\AI\姿态库"))
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 GPU_LOG_DIR = BASE / "cache" / "gpu"

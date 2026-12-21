@@ -12,6 +12,7 @@
 /ui/uploads_meta.json
 /ui/jobs/
 /ui/prompts.json
+/ui/trash.json
 
 # 临时与缓存
 __pycache__/

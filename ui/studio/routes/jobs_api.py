@@ -11,6 +11,7 @@ from ..config import MAX_CHAIN, NO_WINDOW
 from ..utils import as_text
 from ..job import Job
 from ..job_queue import apply_edits, current_state_snapshot, enqueue_job, run_job, trash_view
+from ..trash_store import save_trash
 
 
 def handle_post_render(handler, path, parsed, qs, body):
@@ -74,7 +75,8 @@ def handle_post_queue_reorder(handler, path, parsed, qs, body):
                 new_q.append(q)
         state.QUEUE[:] = new_q
         qv = [q.view() for q in state.QUEUE]
-    handler.send_json({"ok": True, "queue": qv, "trash": [trash_view(t) for t in state.TRASH]})
+        tv = [trash_view(t) for t in state.TRASH]
+    handler.send_json({"ok": True, "queue": qv, "trash": tv})
 
 
 def handle_post_queue_update(handler, path, parsed, qs, body):
@@ -92,6 +94,7 @@ def handle_post_queue_update(handler, path, parsed, qs, body):
                     req_dict = {}
                     t["req"] = req_dict
                 t["title"] = apply_edits(req_dict, t.get("title", ""), data)
+                save_trash(state.TRASH)
                 found = True
         else:
             q = next((x for x in state.QUEUE if x.id == jid), None)
@@ -128,6 +131,7 @@ def handle_post_queue_remove(handler, path, parsed, qs, body):
             "trash_ts": time.time(),
             "req": q.req,
         })
+        save_trash(state.TRASH)
         qv = [x.view() for x in state.QUEUE]
         tv = [trash_view(t) for t in state.TRASH]
     handler.send_json({"ok": True, "queue": qv, "trash": tv})
@@ -152,6 +156,7 @@ def handle_post_trash_restore(handler, path, parsed, qs, body):
         job.status = "queued"
         job.phase = "排队中"
         state.QUEUE.append(job)
+        save_trash(state.TRASH)
         qv = [x.view() for x in state.QUEUE]
         tv = [trash_view(x) for x in state.TRASH]
     handler.send_json({"ok": True, "queue": qv, "trash": tv})
@@ -167,6 +172,7 @@ def handle_post_trash_delete(handler, path, parsed, qs, body):
         if len(state.TRASH) == before:
             handler.send_json({"error": "删除列表中找不到该任务"}, 404)
             return
+        save_trash(state.TRASH)
         qv = [q.view() for q in state.QUEUE]
         tv = [trash_view(t) for t in state.TRASH]
     handler.send_json({"ok": True, "queue": qv, "trash": tv})

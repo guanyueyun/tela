@@ -11,6 +11,7 @@
     media           ffprobe / ffmpeg 媒体处理
     runner          执行单个渲染任务
     job_queue       任务调度与队列
+    trash_store     删除列表本地持久化
     history         历史记录列表与分段清单
     history_prompt  历史提示词编辑与“继续生成 / 再生成”
     prompts         提示词库
