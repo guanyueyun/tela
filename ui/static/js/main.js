@@ -211,6 +211,7 @@ async function init(){
     const tag = (document.activeElement && document.activeElement.tagName) || "";
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (document.activeElement && document.activeElement.isContentEditable)) return;
     if (document.querySelector(".modal-mask.open")) return;
+    if (playerState.collapsed && !playerState.theater) return;
     const p = $("#player");
     if (!p || p.style.display === "none") return;
     if (e.code === "Space") { e.preventDefault(); togglePlayerPlay(); }
@@ -420,6 +421,7 @@ async function init(){
   (function bindStudioPlayer(){
     const p = $("#player"), seek = $("#pSeekWrap"), tip = $("#pSeekTip");
     syncPlayerSettings();
+    syncPlayerCollapseUI();
     p.onclick = togglePlayerPlay;
     p.ondblclick = () => toggleTheater();
     p.addEventListener("play", syncPlayerPlayState);
@@ -518,6 +520,8 @@ async function init(){
       else if (p.requestFullscreen) p.requestFullscreen().catch(() => {});
     };
     $("#btnPlayerTheater").onclick = () => toggleTheater();
+    $("#btnPlayerCollapse").onclick = () => togglePlayerCollapse();
+    $("#playerCollapsedInfo").onclick = () => togglePlayerCollapse(false);
     $("#theaterMask").onclick = () => toggleTheater(false);
     $("#btnUseAsExtend").onclick = () => {
       const path = $("#btnUseAsExtend").dataset.path;

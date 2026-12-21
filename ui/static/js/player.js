@@ -8,6 +8,7 @@ const playerState = {
   rate: 1,
   autoNext: false,
   theater: false,
+  collapsed: (function(){ try { return localStorage.getItem("tela_player_collapsed_v1") === "1"; } catch(e){ return false; } })(),
   current: null,
   playlist: [],
   playlistIdx: -1,
@@ -102,20 +103,57 @@ function stepPlayerFrame(deltaFrames){
   syncPlayerProgress();
   showPlayerHud(`${deltaFrames > 0 ? "+" : ""}${deltaFrames} 帧 · 第 ${Math.round(next * 24)} 帧`);
 }
+function syncPlayerCollapseUI(){
+  const card = $("#playerCard");
+  if (card) card.classList.toggle("collapsed", !!playerState.collapsed);
+  const btn = $("#btnPlayerCollapse");
+  if (btn) {
+    btn.textContent = playerState.collapsed ? "▾ 展开播放" : "▴ 收起";
+    btn.title = playerState.collapsed ? "展开视频播放区域" : "收起隐藏视频播放区域";
+    btn.setAttribute("aria-expanded", playerState.collapsed ? "false" : "true");
+  }
+  const info = $("#playerCollapsedInfo");
+  if (info) {
+    const c = playerState.current;
+    if (c && c.name) {
+      const label = (c.title ? c.title + " · " : "") + (c.label ? c.label + " · " : "") + c.name;
+      info.textContent = "已收起 · " + label;
+      info.title = "点击展开视频播放区域（" + label + "）";
+    } else {
+      info.textContent = "已收起 · 点击展开";
+      info.title = "点击展开视频播放区域";
+    }
+  }
+}
+function togglePlayerCollapse(force){
+  const next = typeof force === "boolean" ? force : !playerState.collapsed;
+  if (next && playerState.theater) toggleTheater(false);
+  playerState.collapsed = next;
+  try { localStorage.setItem("tela_player_collapsed_v1", next ? "1" : "0"); } catch(e){}
+  if (next) {
+    const p = $("#player");
+    if (p && !p.paused) { try { p.pause(); } catch(e){} }
+  }
+  syncPlayerCollapseUI();
+}
 function toggleTheater(force){
   const next = typeof force === "boolean" ? force : !playerState.theater;
   if (next && !playerState.current) return;
   if (next && $("#player").style.display === "none" && playerState.current) {
     const c = playerState.current;
     const idx = playerState.playlist.findIndex(x => x.url === c.url && x.name === c.name);
-    if (idx >= 0) { playerState.playlistIdx = idx; showResult(c.name, c.stats || "", c.url, c.label, c.title || "", { keepPlaylist: true }); renderPlaylistBar(); }
-    else showResult(c.name, c.stats || "", c.url, c.label, c.title || "");
+    if (idx >= 0) { playerState.playlistIdx = idx; showResult(c.name, c.stats || "", c.url, c.label, c.title || "", { keepPlaylist: true, keepCollapsed: true }); renderPlaylistBar(); }
+    else showResult(c.name, c.stats || "", c.url, c.label, c.title || "", { keepCollapsed: true });
   }
   playerState.theater = next;
   $("#playerCard").classList.toggle("theater", next);
   $("#theaterMask").classList.toggle("open", next);
   const btn = $("#btnPlayerTheater");
   if (btn) btn.textContent = next ? "✕ 退出大屏" : "⤢ 大屏观看";
+  if (!next && playerState.collapsed) {
+    const p = $("#player");
+    if (p && !p.paused) { try { p.pause(); } catch(e){} }
+  }
 }
 async function grabCurrentFrame(asRef){
   const p = $("#player");
@@ -217,10 +255,12 @@ function setResultMeta(name, stats, url, label, title){
     $("#playerTopName").textContent = title ? `${title} · ${name}` : name;
   }
   updateExtendActionBtn(name);
+  syncPlayerCollapseUI();
 }
 
 function showResult(name, stats, url, label, title, opts){
   opts = opts || {};
+  if (playerState.collapsed && !opts.keepCollapsed) togglePlayerCollapse(false);
   if (!opts.keepPlaylist) {
     playerState.playlist = [];
     playerState.playlistIdx = -1;
@@ -294,6 +334,7 @@ function clearPreview(){
   $("#btnUseAsExtend").style.display = "none";
   $("#resultSegs").innerHTML = "";
   updatePlaylistNav();
+  syncPlayerCollapseUI();
   document.querySelectorAll(".hist-item,.chain-item").forEach(x => x.classList.remove("on"));
   document.querySelectorAll(".seg-play").forEach(x => x.classList.remove("on"));
 }
