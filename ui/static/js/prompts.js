@@ -1,0 +1,163 @@
+/* Tela Studio · 提示词放大编辑、提示词库、导入模板与 JSON 示例 */
+/* ---------- 提示词放大编辑 ---------- */
+function openPromptModal(){
+  $("#promptBig").value = $("#prompt").value;
+  $("#promptModal").classList.add("open");
+  setTimeout(() => $("#promptBig").focus(), 60);
+}
+function closePromptModal(){ $("#promptModal").classList.remove("open"); }
+function applyPromptModal(){
+  $("#prompt").value = $("#promptBig").value;
+  $("#prompt").dataset.auto = "0";
+  closePromptModal();
+}
+
+/* ---------- 提示词管理 ---------- */
+function renderPromptSelect(){
+  const sel = $("#promptSelect");
+  const list = state.prompts.filter(p => (p.mode || "ref") === state.mode);
+  sel.innerHTML = '<option value="">— 新建 / 选择提示词 —</option>' +
+    list.map(p => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`).join("");
+  if (state.selectedPromptId && list.some(p => p.id === state.selectedPromptId)) {
+    sel.value = state.selectedPromptId;
+  } else {
+    state.selectedPromptId = "";
+  }
+}
+
+function loadPromptIntoEditor(p, allowMulti){
+  const raw = p.text || "";
+  $("#promptName").value = p.name || "";
+  $("#prompt").dataset.auto = "1";
+  state.selectedPromptId = p.id || "";
+  if (allowMulti && /^[ \t]*(?:-{3,}|={3,})[ \t]*第[ \t]*\d+[ \t]*段[ \t]*(?:-{3,}|={3,})[ \t]*$/m.test(raw)) {
+    const parsed = parseImportedPrompt(raw, "");
+    const segs = (parsed.segments || []).slice(0, 20);
+    if (segs.length > 1) {
+      $("#prompt").value = segs[0] || "";
+      setChainSegs(segs.length);
+      for (let i = 2; i <= segs.length; i++) {
+        const t = document.querySelector(`#chainPrompts textarea[data-seg="${i}"]`);
+        if (t) t.value = segs[i - 1] || "";
+      }
+      renderChainPrompts();
+      return;
+    }
+  }
+  $("#prompt").value = raw;
+}
+
+function applyDefaultPromptForMode(){
+  const list = state.prompts.filter(p => (p.mode || "ref") === state.mode);
+  if (list.length) loadPromptIntoEditor(list[0]);
+  else { $("#prompt").value = ""; $("#promptName").value = ""; state.selectedPromptId = ""; }
+  renderPromptSelect();
+}
+
+function setMode(mode, keepPrompt){
+  state.mode = mode;
+  document.querySelectorAll("#modeSeg button").forEach(b => b.classList.toggle("on", b.dataset.mode === mode));
+  $("#modeHint").textContent = MODE_HINTS[mode];
+  $("#photoLabel").textContent = mode === "ref" ? "人物参考照片（可多选）" : (mode === "i2v" ? "首帧图片" : "参考图片（文生视频不需要）");
+  if (mode !== "ref" && state.photos.length > 1) state.photos = state.photos.slice(0, 1);
+  renderSelected(); renderPhotoGrid();
+  if (currentChainSegs() > 1) renderChainPrompts();
+  const sizeSel = $("#size");
+  if (mode === "t2v") sizeSel.value = "1280x704";
+  else if (sizeSel.value === "1280x704" || sizeSel.value === "0.92mp") sizeSel.value = "0.92mp";
+  if (!keepPrompt) applyDefaultPromptForMode();
+  else renderPromptSelect();
+}
+
+async function savePrompt(asNew){
+  const name = $("#promptName").value.trim();
+  const text = $("#prompt").value.trim();
+  if (!name) { uiToast("请填写提示词名称", "warn"); $("#promptName").focus(); return; }
+  if (!text) { uiToast("提示词内容为空", "warn"); return; }
+  const id = (!asNew && state.selectedPromptId) ? state.selectedPromptId : "";
+  const res = await fetch("/api/prompts/save", {
+    method:"POST", headers:{"Content-Type":"application/json"},
+    body: JSON.stringify({ id, name, mode: state.mode, text })
+  });
+  const data = await res.json();
+  if (data.error) { uiToast(data.error, "error"); return; }
+  state.prompts = data.prompts || [];
+  const match = state.prompts.find(p => p.name === name && (p.mode || "ref") === state.mode && p.text === text);
+  state.selectedPromptId = match ? match.id : "";
+  renderPromptSelect();
+}
+
+async function deletePrompt(){
+  if (!state.selectedPromptId) { uiToast("请先在下拉框选择一个提示词", "warn"); return; }
+  const p = state.prompts.find(x => x.id === state.selectedPromptId);
+  if (!(await uiConfirm({
+    title: "删除提示词",
+    desc: `确定删除提示词「${p ? p.name : ""}」吗？`,
+    note: "删除后将从本地提示词库永久移除，此操作不可恢复。",
+    danger: true,
+    okText: "确认删除",
+  }))) return;
+  const res = await fetch("/api/prompts/delete", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({ id: state.selectedPromptId }) });
+  const data = await res.json();
+  state.prompts = data.prompts || [];
+  state.selectedPromptId = "";
+  renderPromptSelect();
+  $("#promptName").value = "";
+}
+
+/* ---------- 查看导入模板 ---------- */
+async function openTemplateModal(){
+  const box = $("#templateView");
+  const status = $("#templateCopyStatus");
+  if (status) status.textContent = "";
+  try {
+    const res = await fetch("/prompt_import_template.txt?t=" + Date.now());
+    box.value = await res.text();
+  } catch(e) {
+    box.value = "模板加载失败：" + e;
+  }
+  $("#templateModal").classList.add("open");
+}
+function closeTemplateModal(){ $("#templateModal").classList.remove("open"); }
+async function copyTemplateText(){
+  const box = $("#templateView");
+  const status = $("#templateCopyStatus");
+  try {
+    await navigator.clipboard.writeText(box.value);
+    if (status) status.textContent = "已复制到剪贴板";
+  } catch(e) {
+    box.focus();
+    box.select();
+    try { document.execCommand("copy"); if (status) status.textContent = "已复制到剪贴板"; }
+    catch(err) { if (status) status.textContent = "复制失败，请手动全选复制"; }
+  }
+}
+
+/* ---------- 查看 JSON 模板示例与书写建议 ---------- */
+async function openJsonModal(){
+  const box = $("#jsonTemplateView");
+  const status = $("#jsonCopyStatus");
+  if (status) status.textContent = "";
+  try {
+    const res = await fetch("/prompt_import_template.json?t=" + Date.now());
+    const txt = await res.text();
+    try { box.value = JSON.stringify(JSON.parse(txt), null, 2); } catch(e) { box.value = txt; }
+  } catch(e) {
+    box.value = "JSON 示例加载失败：" + e;
+  }
+  $("#jsonModal").classList.add("open");
+}
+function closeJsonModal(){ $("#jsonModal").classList.remove("open"); }
+async function copyJsonTemplate(){
+  const box = $("#jsonTemplateView");
+  const status = $("#jsonCopyStatus");
+  try {
+    await navigator.clipboard.writeText(box.value);
+    if (status) status.textContent = "已复制 JSON";
+  } catch(e) {
+    box.focus();
+    box.select();
+    try { document.execCommand("copy"); if (status) status.textContent = "已复制 JSON"; }
+    catch(err) { if (status) status.textContent = "复制失败，请手动全选复制"; }
+  }
+}

@@ -1,0 +1,13 @@
+---
+description: Tela Studio 项目强制开发与 UI 规范（严禁浏览器原生弹框、保持模块化拆分）
+alwaysApply: true
+---
+
+# Tela Studio 项目规范
+
+完整规范请遵循根目录 `AGENTS.md` 与项目 Skill `.agents/skills/tela-studio-dev/SKILL.md`：
+
+1. **严禁使用浏览器原生弹框**：禁止在前端调用 `alert()`、`confirm()`、`prompt()`（含 `window.*`），一律使用 `ui/static/js/dialogs.js` 中的 `uiToast()`（首选）、`uiAlert()`、`uiConfirm()`、`uiPrompt()`。
+2. **禁止堆砌单文件**：后端业务放在 `ui/studio/`、路由放在 `ui/studio/routes/`（`ui/server.py` 仅作入口）；前端样式放在 `ui/static/css/`、脚本放在 `ui/static/js/`（`ui/index.html` 仅保留结构与外链，`main.js` 最后加载）。
+3. **新增含图弹窗规范**：同步适配 `ui/static/css/base.css` 中的 `body.photos-hidden` 隐藏模式，并在 `main.js` 注册 `Escape` 关闭。
+4. **验证要求**：前端改完必须确认 `ui/static/js/` 与 `ui/index.html` 中原生 `alert/confirm/prompt` 命中数为 0，且所有 JS 通过 `node --check`。
