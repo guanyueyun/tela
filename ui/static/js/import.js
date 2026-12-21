@@ -139,18 +139,73 @@ function showImportWarnings(warnings, missing, boxSelector){
   const targetBox = $(boxSelector || "#importWarnBox");
   if (targetBox) {
     targetBox.style.display = "block";
-    targetBox.innerHTML = `<div class="iw-head"><span>⚠️ 导入时有 ${groups.length} 张参考图未找到（已跳过）</span><button type="button" class="iw-close" title="关闭提示">✕</button></div>`
-      + `<div>请核对各段参考图与提示词中的 <code>&lt;Picture N&gt;</code> 编号，可从图库手动补选或上传后替换：</div>`
+    targetBox.innerHTML = `<div class="iw-head"><span>⚠️ 导入时有 ${groups.length} 张参考图未找到（已保留原位置占位）</span><button type="button" class="iw-close" title="关闭提示">✕</button></div>`
+      + `<div>原有图片位置（如 <code>&lt;Picture 3&gt;</code>）保持不变；可直接点击图库补选、点击缺失槽位替换，或用「一键使用主参考图」按位置补齐各段：</div>`
       + `<ul>${groups.map(g => `<li><code>${escapeHtml(g.ref)}</code>${g.places.length ? ` — ${g.places.join("、")}` : ""}</li>`).join("")}</ul>`;
     const cls = targetBox.querySelector(".iw-close");
     if (cls) cls.onclick = () => { targetBox.style.display = "none"; };
   }
   const intro = $("#importWarnIntro"), list = $("#importWarnList"), modal = $("#importWarnModal");
   if (intro && list && modal) {
-    intro.textContent = `JSON 中引用的以下 ${groups.length} 张参考图在本地图库/姿态库中未找到，已被跳过：`;
+    intro.textContent = `JSON 中引用的以下 ${groups.length} 张参考图在本地图库/姿态库中未找到，已在对应槽位保留占位（不会挤占后续图片位置）：`;
     list.innerHTML = groups.map(g => `<div class="iw-row"><b>${escapeHtml(g.ref)}</b>${g.places.length ? `<div class="where">出现位置：${g.places.join("、")}</div>` : ""}</div>`).join("");
     modal.classList.add("open");
   }
+}
+
+/* 根据后端返回的 photo_slots / segment_photo_slots（或兼容旧后端的 found + missing 列表）还原完整槽位数组 */
+function reconstructSlotList(foundItems, missingList, where){
+  const found = Array.isArray(foundItems) ? foundItems.filter(Boolean) : [];
+  const missBySlot = new Map();
+  (missingList || []).forEach(m => {
+    if (!m || m.where !== where) return;
+    const slot = parseInt(m.slot, 10);
+    if (Number.isFinite(slot) && slot >= 1) missBySlot.set(slot, String(m.ref || "缺失图片"));
+  });
+  if (!missBySlot.size) return found.map(it => ({ path: it.path, url: it.url, name: it.name }));
+  const maxMiss = Math.max(...Array.from(missBySlot.keys()));
+  const total = Math.max(found.length + missBySlot.size, maxMiss);
+  const out = [];
+  let fIdx = 0;
+  for (let slot = 1; slot <= total; slot++) {
+    if (missBySlot.has(slot)) {
+      out.push(makeMissingPhoto(missBySlot.get(slot)));
+    } else if (fIdx < found.length) {
+      const it = found[fIdx++];
+      out.push({ path: it.path, url: it.url, name: it.name });
+    }
+  }
+  while (fIdx < found.length) {
+    const it = found[fIdx++];
+    out.push({ path: it.path, url: it.url, name: it.name });
+  }
+  return out;
+}
+
+function normalizeServerSlotList(slotArr){
+  return (Array.isArray(slotArr) ? slotArr : []).map(it => {
+    if (!it) return null;
+    if (it.missing) return makeMissingPhoto(it.ref || it.name);
+    if (it.path) return { path: it.path, url: it.url, name: it.name };
+    return null;
+  }).filter(Boolean);
+}
+
+function extractPlanPhotoSlots(plan, segCount){
+  const missing = (plan && plan.missing) || [];
+  const globalSlots = (plan && Array.isArray(plan.photo_slots))
+    ? normalizeServerSlotList(plan.photo_slots)
+    : reconstructSlotList((plan && plan.photos) || [], missing, "全局参考图");
+  const segSlots = [];
+  for (let i = 0; i < segCount; i++) {
+    if (plan && Array.isArray(plan.segment_photo_slots) && Array.isArray(plan.segment_photo_slots[i])) {
+      segSlots.push(normalizeServerSlotList(plan.segment_photo_slots[i]));
+    } else {
+      const found = (plan && Array.isArray(plan.segment_photos) && Array.isArray(plan.segment_photos[i])) ? plan.segment_photos[i] : [];
+      segSlots.push(reconstructSlotList(found, missing, `第 ${i + 1} 段`));
+    }
+  }
+  return { globalSlots, segSlots };
 }
 
 async function importPromptText(raw, filename){
@@ -165,6 +220,7 @@ async function importPromptText(raw, filename){
   let segs = (parsed.segments || []).map(s => String(s || "").trim());
   let segPhotos = (parsed.segmentPhotos || []).map(a => Array.isArray(a) ? a : []);
   let globalPhotos = [];
+  let planData = null;
   let meta = { name: parsed.name, title: parsed.title, mode: parsed.mode, frames: parsed.frames, merge: parsed.merge, chain_continue: parsed.chain_continue };
   let warnings = [], missing = [];
   const hasRefs = !!parsed.hasRefs;
@@ -175,6 +231,7 @@ async function importPromptText(raw, filename){
       const data = await res.json();
       if (data.error) { uiToast(data.error, "error"); if (status) status.textContent = ""; return; }
       const plan = data.plan || {};
+      planData = plan;
       segs = (plan.segments || []).map(s => String(s || "").trim());
       segPhotos = plan.segment_photos || [];
       globalPhotos = plan.photos || [];
@@ -199,25 +256,25 @@ async function importPromptText(raw, filename){
   state.segUseMain = {};
   let refCount = 0;
   if (hasRefs) {
-    const allRefItems = globalPhotos.concat(...segPhotos);
-    allRefItems.forEach(it => { if (it && !state.uploads.some(u => u.path === it.path)) state.uploads.unshift(it); });
-    const toPhoto = it => ({ path: it.path, url: it.url, name: it.name });
-    const seg1 = (segPhotos[0] && segPhotos[0].length) ? segPhotos[0] : [];
-    const mainList = seg1.length ? seg1 : globalPhotos;
-    if (mainList && mainList.length) state.photos = mainList.map(toPhoto);
+    const allRefItems = globalPhotos.concat(...segPhotos).filter(it => it && it.path);
+    allRefItems.forEach(it => { if (!state.uploads.some(u => u.path === it.path)) state.uploads.unshift(it); });
+    const { globalSlots, segSlots } = extractPlanPhotoSlots(planData || { photos: globalPhotos, segment_photos: segPhotos, missing }, segs.length);
+    const seg1 = (segSlots[0] && segSlots[0].length) ? segSlots[0] : [];
+    const mainList = seg1.length ? seg1 : globalSlots;
+    if (mainList && mainList.length) state.photos = mainList.map(clonePhotoSlot).filter(Boolean);
     for (let i = 2; i <= segs.length; i++) {
-      const own = (segPhotos[i - 1] && segPhotos[i - 1].length) ? segPhotos[i - 1] : [];
+      const own = (segSlots[i - 1] && segSlots[i - 1].length) ? segSlots[i - 1] : [];
       if (own.length) {
-        state.segmentPhotos[i] = own.map(toPhoto);
+        state.segmentPhotos[i] = own.map(clonePhotoSlot).filter(Boolean);
         state.segUseMain[i] = false;
-      } else if (globalPhotos.length && seg1.length) {
-        state.segmentPhotos[i] = globalPhotos.map(toPhoto);
+      } else if (globalSlots.length && seg1.length) {
+        state.segmentPhotos[i] = globalSlots.map(clonePhotoSlot).filter(Boolean);
         state.segUseMain[i] = false;
       } else {
         state.segUseMain[i] = true;
       }
     }
-    refCount = new Set(allRefItems.filter(Boolean).map(it => it.path)).size;
+    refCount = new Set(allRefItems.map(it => it.path)).size;
     afterPhotosChanged();
   }
   setChainSegs(segs.length);

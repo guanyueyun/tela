@@ -360,7 +360,7 @@ async function init(){
   });
   $("#btnSamSelectAll").onclick = () => {
     if (!_samState) return;
-    _samState.rows.forEach(r => { r.checked = true; });
+    _samState.rows.forEach(r => { if (!r.missing) r.checked = true; });
     renderSegApplyMainModal();
   };
   $("#btnSamSelectNone").onclick = () => {

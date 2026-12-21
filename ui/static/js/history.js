@@ -231,7 +231,7 @@ let _hpDirty = false;
 function historyFallbackPayload(){
   return {
     fallback_mode: state.mode,
-    fallback_photos: state.photos.map(p => p.path),
+    fallback_photos: state.photos.filter(isValidPhoto).map(p => p.path),
     fallback_size: $("#size") ? $("#size").value : "0.92mp",
     fallback_audio: $("#audio") ? $("#audio").value : "generate",
     fallback_frames: currentFrames(),
@@ -463,7 +463,7 @@ function renderHistoryPromptBody(){
   metaBox.innerHTML = pills.map(p => `<span class="pill">${p}</span>`).join("");
 
   if (!d.has_saved_photos && effMode !== "t2v") {
-    const curCnt = state.photos.length;
+    const curCnt = state.photos.filter(isValidPhoto).length;
     const missTip = (d.missing_saved_photos && d.missing_saved_photos.length)
       ? `原记录参考图（${escapeHtml(d.missing_saved_photos.join("、"))}）已从图库删除。`
       : "该历史记录未保存参考图（早期版本生成）。";

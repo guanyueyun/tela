@@ -212,17 +212,18 @@ async function importQPromptText(raw, filename){
       missing = plan.missing || [];
       const globalPhotos = plan.photos || [];
       const segPhotos = plan.segment_photos || [];
-      const allRefs = globalPhotos.concat(...segPhotos);
-      allRefs.forEach(it => { if (it && !state.uploads.some(u => u.path === it.path)) state.uploads.unshift(it); });
-      const seg1 = (segPhotos[0] && segPhotos[0].length) ? segPhotos[0] : [];
-      const mainList = seg1.length ? seg1 : globalPhotos;
+      const allRefs = globalPhotos.concat(...segPhotos).filter(it => it && it.path);
+      allRefs.forEach(it => { if (!state.uploads.some(u => u.path === it.path)) state.uploads.unshift(it); });
+      const { globalSlots, segSlots } = extractPlanPhotoSlots(plan, segs.length);
+      const seg1 = (segSlots[0] && segSlots[0].length) ? segSlots[0] : [];
+      const mainList = seg1.length ? seg1 : globalSlots;
       if (mainList.length) {
-        state.editingPhotos = mainList.map(it => ({ path: it.path, name: it.name, url: it.url }));
+        state.editingPhotos = mainList.map(clonePhotoSlot).filter(Boolean);
       }
       state.editingSegPhotos = segs.map((_, idx) => {
-        const own = (segPhotos[idx] && segPhotos[idx].length) ? segPhotos[idx] : [];
-        const arr = own.length ? own : (idx === 0 ? mainList : globalPhotos);
-        return arr.map(it => it.path);
+        const own = (segSlots[idx] && segSlots[idx].length) ? segSlots[idx] : [];
+        const arr = own.length ? own : (idx === 0 ? mainList : globalSlots);
+        return arr.map(it => isValidPhoto(it) ? it.path : clonePhotoSlot(it)).filter(Boolean);
       });
       renderQEditPhotos();
       if (warnings.length || missing.length) showImportWarnings(warnings, missing, "#qImportWarnBox");
@@ -245,9 +246,15 @@ function renderQEditPhotos(){
   const mode = state.editingTarget ? state.editingTarget.mode : "ref";
   const maxN = mode === "ref" ? 8 : 1;
   const chosen = state.editingPhotos || [];
-  if (hint) hint.textContent = mode === "ref" ? `已选 ${chosen.length}/${maxN} 张（人物参考）` : (mode === "i2v" ? "首帧图（1 张）" : "文生视频，可不选");
+  const validCnt = chosen.filter(isValidPhoto).length;
+  const missCnt = chosen.length - validCnt;
+  if (hint) hint.textContent = mode === "ref"
+    ? `已选 ${validCnt}/${maxN} 张（人物参考${missCnt ? ` · ${missCnt} 缺失占位` : ""}）`
+    : (mode === "i2v" ? "首帧图（1 张）" : "文生视频，可不选");
   if (!chosen.length) sel.innerHTML = '<div class="hintline">未选择图片</div>';
-  else sel.innerHTML = chosen.map((p, i) => `<div class="q-photo on" title="${escapeHtml(p.name)}"><img src="${imgSrc(p)}"><span class="num">${i + 1}</span><button class="rm" data-rm="${i}" title="移除">✕</button></div>`).join("");
+  else sel.innerHTML = chosen.map((p, i) => isMissingPhoto(p)
+    ? `<div class="q-photo missing" title="缺失参考图：${escapeHtml(p.ref || p.name)}（位置 ${i + 1}，点下方图片自动补入）"><span class="num">${i + 1}</span><div class="miss-ico">缺失</div><div class="miss-nm">${escapeHtml(shortName(p.ref || p.name))}</div><button class="rm" data-rm="${i}" title="移除">✕</button></div>`
+    : `<div class="q-photo on" title="${escapeHtml(p.name)}"><img src="${imgSrc(p)}"><span class="num">${i + 1}</span><button class="rm" data-rm="${i}" title="移除">✕</button></div>`).join("");
   sel.querySelectorAll("[data-rm]").forEach(b => b.onclick = (e) => {
     e.stopPropagation();
     state.editingPhotos.splice(parseInt(b.dataset.rm, 10), 1);
@@ -256,18 +263,24 @@ function renderQEditPhotos(){
   const ups = state.uploads || [];
   if (!ups.length) pool.innerHTML = '<div class="hintline">没有已上传的图片，请先在主界面上传参考图</div>';
   else pool.innerHTML = ups.slice(0, 120).map(u => {
-    const idx = chosen.findIndex(p => p.path === u.path);
+    const idx = chosen.findIndex(p => isValidPhoto(p) && p.path === u.path);
     return `<div class="q-photo ${idx >= 0 ? "on" : ""}" data-path="${escapeHtml(u.path)}" title="${escapeHtml(u.name)} · ${escapeHtml(u.mtime || "")}"><img src="${imgSrc(u)}" loading="lazy">${idx >= 0 ? `<span class="num">${idx + 1}</span>` : ""}</div>`;
   }).join("");
   pool.querySelectorAll(".q-photo").forEach(el => el.onclick = () => {
     const path = el.dataset.path;
     const u = ups.find(x => x.path === path);
     if (!u) return;
-    const idx = state.editingPhotos.findIndex(p => p.path === path);
-    if (idx >= 0) state.editingPhotos.splice(idx, 1);
-    else if (mode !== "ref") state.editingPhotos = [{ path: u.path, name: u.name, url: u.url }];
-    else if (state.editingPhotos.length >= maxN) { uiToast(`人物参考最多选择 ${maxN} 张`, "warn"); return; }
-    else state.editingPhotos.push({ path: u.path, name: u.name, url: u.url });
+    const idx = state.editingPhotos.findIndex(p => isValidPhoto(p) && p.path === path);
+    if (idx >= 0) {
+      state.editingPhotos.splice(idx, 1);
+    } else if (mode !== "ref") {
+      state.editingPhotos = [{ path: u.path, name: u.name, url: u.url }];
+    } else {
+      const firstMiss = state.editingPhotos.findIndex(isMissingPhoto);
+      if (firstMiss >= 0) state.editingPhotos[firstMiss] = { path: u.path, name: u.name, url: u.url };
+      else if (state.editingPhotos.length >= maxN) { uiToast(`人物参考最多选择 ${maxN} 张`, "warn"); return; }
+      else state.editingPhotos.push({ path: u.path, name: u.name, url: u.url });
+    }
     renderQEditPhotos();
   });
 }
@@ -280,7 +293,11 @@ async function saveQueuePromptModal(){
   if (!t) return;
   const it = findQItem(t.kind, t.id);
   const prompt = $("#qEditPrompt").value;
-  const photos = (state.editingPhotos || []).map(p => p.path);
+  if ((t.mode || "ref") !== "t2v" && (state.editingPhotos || []).some(isMissingPhoto)) {
+    uiToast("参考图中仍有未补选的缺失占位，请点击下方图库补选或先移除占位后再保存", "warn");
+    return;
+  }
+  const photos = (state.editingPhotos || []).filter(isValidPhoto).map(p => p.path);
   if ((t.mode || "ref") !== "t2v" && !photos.length) { uiToast("请至少保留一张参考图片", "warn"); return; }
   const payload = { id: t.id, prompt, title: $("#qEditTitle").value.trim(), photos, photo: photos[0] || "" };
   const segTas = Array.from($("#qPromptFields").querySelectorAll(".qSegPrompt"));
@@ -292,7 +309,14 @@ async function saveQueuePromptModal(){
     payload.chain = arr.length;
   }
   const n = (payload.segment_prompts || [prompt]).length;
-  const segPhotos = Array.from({ length: n }, (_, idx) => (state.editingSegPhotos && state.editingSegPhotos[idx] ? state.editingSegPhotos[idx] : []).slice());
+  const segPhotos = Array.from({ length: n }, (_, idx) => {
+    const raw = (state.editingSegPhotos && state.editingSegPhotos[idx]) ? state.editingSegPhotos[idx] : [];
+    return raw.map((item, slotIdx) => {
+      if (typeof item === "string") return item;
+      if (item && item.missing) return photos[slotIdx] || "";
+      return (item && item.path) || "";
+    }).filter(Boolean);
+  });
   // 同步更新第 1 段的参考图，避免旧的 segment_photos[0] 覆盖新编辑的 photos
   segPhotos[0] = photos.slice();
   payload.segment_photos = segPhotos;

@@ -91,6 +91,7 @@ def normalize_import_json(obj):
 
     def resolve_many(refs, where):
         items = []
+        slots = []
         for idx, r in enumerate(refs, 1):
             if r in cache:
                 item = cache[r]
@@ -99,19 +100,21 @@ def normalize_import_json(obj):
                 cache[r] = item
             if item:
                 items.append(item)
+                slots.append(item)
             else:
                 warnings.append(r)
                 missing.append({"where": where, "slot": idx, "ref": r})
-        return items
+                slots.append({"missing": True, "ref": r, "name": r, "slot": idx})
+        return items, slots
 
-    photos = resolve_many(_ref_list(obj.get("photos") or obj.get("images") or obj.get("refs") or []), "全局参考图")
+    photos, photo_slots = resolve_many(_ref_list(obj.get("photos") or obj.get("images") or obj.get("refs") or []), "全局参考图")
     raw_segs = obj.get("segments")
     if raw_segs is None:
         raw_segs = obj.get("parts") or obj.get("prompts") or obj.get("shots")
     if not isinstance(raw_segs, list) or not raw_segs:
         single = obj.get("prompt") or obj.get("text") or ""
         raw_segs = [single] if single else []
-    prompts, seg_photos = [], []
+    prompts, seg_photos, seg_photo_slots = [], [], []
     for s in raw_segs:
         if isinstance(s, dict):
             txt = as_text(s.get("prompt") or s.get("text") or s.get("content") or "").strip()
@@ -125,7 +128,9 @@ def normalize_import_json(obj):
             break
         seg_no = len(prompts) + 1
         prompts.append(txt)
-        seg_photos.append(resolve_many(refs, f"第 {seg_no} 段"))
+        sp_items, sp_slots = resolve_many(refs, f"第 {seg_no} 段")
+        seg_photos.append(sp_items)
+        seg_photo_slots.append(sp_slots)
     if not any(prompts) and not photos and not any(seg_photos):
         if warnings:
             return None, ["未找到 JSON 中引用的参考图：" + "、".join(dict.fromkeys(warnings))]
@@ -157,7 +162,9 @@ def normalize_import_json(obj):
         "chain_continue": _bool(obj.get("chain_continue")),
         "segments": prompts,
         "photos": photos,
+        "photo_slots": photo_slots,
         "segment_photos": seg_photos,
+        "segment_photo_slots": seg_photo_slots,
         "warnings": list(dict.fromkeys(warnings)),
         "missing": missing,
     }, []

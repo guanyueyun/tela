@@ -45,9 +45,15 @@ function updateSegBulkBar(n){
     if ((state.segmentPhotos[i] || []).length) ownCnt++;
   }
   const info = $("#segBulkInfo");
-  const mainN = state.photos.length;
+  const mainN = state.photos.filter(isValidPhoto).length;
+  let missSegCnt = 0;
+  for (let i = 2; i <= n; i++) {
+    if ((state.segmentPhotos[i] || []).some(isMissingPhoto)) missSegCnt++;
+  }
   if (info) {
-    if (onCnt === total) {
+    if (missSegCnt > 0) {
+      info.textContent = `第 2–${n} 段中有 ${missSegCnt} 段存在缺失参考图占位（原后续图位置已保留）· 点击右侧「一键使用主参考图」可按位置补齐`;
+    } else if (onCnt === total) {
       info.textContent = mainN
         ? `第 2–${n} 段当前沿用全部主图（主图 ${mainN} 张）· 可按位置替换保留各段姿势`
         : `第 2–${n} 段当前沿用主参考图（请先在上方选主图）`;
@@ -81,20 +87,30 @@ function renderChainPrompts(){
     if (useMain && state.mode !== "t2v") {
       const mainList = state.mode === "ref" ? state.photos.slice(0, maxPhotos()) : state.photos.slice(0, 1);
       chips += mainList.map((p, mIdx) => {
-        const realIdx = resolved.findIndex(x => x.path === p.path);
+        if (isMissingPhoto(p)) {
+          const ref = p.ref || p.name || "缺失图片";
+          return `<div class="seg-photo-chip from-main missing" title="来自主参考图缺失占位：${escapeHtml(ref)}（位置 <Picture ${mIdx + 1}>，请在上方主参考图补选）"><span class="num miss">主${mIdx + 1}</span><div class="miss-ico">缺</div><div class="miss-nm">${escapeHtml(shortName(ref))}</div></div>`;
+        }
+        const realIdx = resolved.findIndex(x => isValidPhoto(x) && x.path === p.path);
         const badge = `<span class="num main" title="来自主参考图第 ${mIdx + 1} 张（对应 &lt;Picture ${realIdx + 1}&gt;）">主${realIdx + 1}</span>`;
         return `<div class="seg-photo-chip from-main" title="来自主参考图：${escapeHtml(p.name)}（对应 <Picture ${realIdx + 1}>）；如需按位置替换部分主图请点上方「一键使用主参考图」"><img src="${imgSrc(p)}" loading="lazy">${badge}</div>`;
       }).join("");
     }
     chips += sp.map((p, j) => {
-      const realIdx = useMain ? resolved.findIndex(x => x.path === p.path) : (j < maxPhotos() ? j : -1);
-      const isDupMain = useMain && state.mode === "ref" && state.photos.some(mp => mp.path === p.path);
+      if (isMissingPhoto(p)) {
+        const ref = p.ref || p.name || "缺失图片";
+        const realIdx = (!useMain && j < maxPhotos()) ? j : -1;
+        const numLabel = realIdx >= 0 ? String(realIdx + 1) : "缺";
+        return `<div class="seg-photo-chip missing" data-repseg="${i}" data-repidx="${j}" title="缺失参考图：${escapeHtml(ref)}（保留位置 <Picture ${j + 1}>，点击补选图片）"><span class="num miss">${numLabel}</span><div class="miss-ico">缺</div><div class="miss-nm">${escapeHtml(shortName(ref))}</div><button type="button" class="rm" data-rmseg="${i}" data-rmidx="${j}" title="移除该缺失占位">✕</button></div>`;
+      }
+      const realIdx = useMain ? resolved.findIndex(x => isValidPhoto(x) && x.path === p.path) : (j < maxPhotos() ? j : -1);
+      const isDupMain = useMain && state.mode === "ref" && state.photos.some(mp => isValidPhoto(mp) && mp.path === p.path);
       const badge = isDupMain
         ? `<span class="num" style="background:var(--warn);color:#12161f" title="与主参考图重复，已合并为 &lt;Picture ${realIdx + 1}&gt;">重</span>`
         : (realIdx >= 0
           ? `<span class="num" title="对应 &lt;Picture ${realIdx + 1}&gt;">${realIdx + 1}</span>`
           : `<span class="num" style="background:var(--err)" title="${state.mode !== "ref" && useMain ? "已勾选使用主首帧图，本段图暂不生效" : "超出上限不会生效"}">${state.mode !== "ref" && useMain ? "未" : "超"}</span>`);
-      return `<div class="seg-photo-chip" title="${escapeHtml(p.name)}${realIdx >= 0 ? `（对应 <Picture ${realIdx + 1}>）` : "（暂不生效）"}"><img src="${imgSrc(p)}" loading="lazy">${badge}<button type="button" class="rm" data-rmseg="${i}" data-rmidx="${j}" title="移除">✕</button></div>`;
+      return `<div class="seg-photo-chip" data-repseg="${i}" data-repidx="${j}" title="${escapeHtml(p.name)}${realIdx >= 0 ? `（对应 <Picture ${realIdx + 1}>，点击替换该位置）` : "（暂不生效）"}"><img src="${imgSrc(p)}" loading="lazy">${badge}<button type="button" class="rm" data-rmseg="${i}" data-rmidx="${j}" title="移除">✕</button></div>`;
     }).join("");
     html += `<div class="chain-prompt"><div class="label"><span>第 ${i} 段提示词（留空沿用主提示词）</span></div>` +
       `<textarea data-seg="${i}" spellcheck="false" placeholder="描述第 ${i} 段要延续的画面/动作，留空则沿用上方主提示词…">${escapeHtml(old[i] || "")}</textarea>` +
@@ -111,12 +127,19 @@ function renderChainPrompts(){
     chk.onchange = () => setSegUseMain(parseInt(chk.dataset.usemain, 10), chk.checked);
   });
   box.querySelectorAll("[data-rmseg]").forEach(btn => {
-    btn.onclick = () => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
       const seg = parseInt(btn.dataset.rmseg, 10), idx = parseInt(btn.dataset.rmidx, 10);
       if (state.segmentPhotos[seg]) {
         state.segmentPhotos[seg].splice(idx, 1);
         renderChainPrompts();
       }
+    };
+  });
+  box.querySelectorAll("[data-repseg]").forEach(el => {
+    el.onclick = (e) => {
+      if (e.target.closest("button")) return;
+      openReplaceModal(parseInt(el.dataset.repidx, 10), parseInt(el.dataset.repseg, 10));
     };
   });
 }
@@ -194,10 +217,40 @@ function updateButtons(){
 
 async function startRender(forceQueue){
   const frames = currentFrames();
-  if (state.mode !== "t2v" && !state.photos.length) { uiToast("请先选择照片（可上传多张，人物参考最多 8 张）", "warn"); return; }
+  const segCount = currentChainSegs();
+  if (state.mode !== "t2v") {
+    const mainMissing = [];
+    state.photos.forEach((p, idx) => { if (isMissingPhoto(p)) mainMissing.push(`位置 ${idx + 1}（${p.ref || p.name}）`); });
+    if (mainMissing.length) {
+      uiAlert({
+        title: "主参考图存在未补选的缺失槽位",
+        desc: `主参考图以下位置仍为缺失占位：${mainMissing.join("、")}。\n请先点击图库或对应缺失槽位补选图片（或删除该槽位）后再生成，以免 <Picture N> 编号错位。`,
+        type: "warn",
+      });
+      return;
+    }
+    if (!state.photos.some(isValidPhoto)) { uiToast("请先选择照片（可上传多张，人物参考最多 8 张）", "warn"); return; }
+    if (segCount > 1) {
+      const missSegs = [];
+      for (let i = 2; i <= segCount; i++) {
+        const rs = resolveSegPhotos(i);
+        const slots = [];
+        rs.forEach((p, idx) => { if (isMissingPhoto(p)) slots.push(idx + 1); });
+        if (slots.length) missSegs.push(`第 ${i} 段（位置 ${slots.join("、")}）`);
+      }
+      if (missSegs.length) {
+        const preview = missSegs.slice(0, 5).join("、") + (missSegs.length > 5 ? ` 等共 ${missSegs.length} 段` : "");
+        uiAlert({
+          title: "分段参考图存在未补选的缺失槽位",
+          desc: `${preview} 仍有缺失参考图占位。\n请点击「一键使用主参考图」按位置一键补齐，或点击对应缺失槽位手动补选后再开始生成。`,
+          type: "warn",
+        });
+        return;
+      }
+    }
+  }
   const prompt = $("#prompt").value.trim();
   if (!prompt) { uiToast("请填写提示词", "warn"); return; }
-  const segCount = currentChainSegs();
   if (state.extendSource && segCount > 1) { uiToast("已选择续写源时请将逐段续写选为「单段」（1 段）；要生成多段请先清空续写源", "warn"); return; }
   const segPrompts = [prompt];
   if ((segCount > 1 && state.chainContinue) || state.extendSource) {
@@ -213,13 +266,14 @@ async function startRender(forceQueue){
       segPrompts.push(((t && t.value.trim()) || prompt));
     }
   }
-  const segPhotos = [state.photos.map(p => p.path)];
-  for (let i = 2; i <= segCount; i++) segPhotos.push(resolveSegPhotos(i).map(p => p.path));
+  const validMainPhotos = state.photos.filter(isValidPhoto).map(p => p.path);
+  const segPhotos = [validMainPhotos];
+  for (let i = 2; i <= segCount; i++) segPhotos.push(resolveSegPhotos(i).filter(isValidPhoto).map(p => p.path));
   const seedRaw = parseInt($("#seed").value || "1489", 10);
   const payload = {
     mode: state.mode,
-    photos: state.photos.map(p => p.path),
-    photo: state.photos.length ? state.photos[0].path : "",
+    photos: validMainPhotos,
+    photo: validMainPhotos.length ? validMainPhotos[0] : "",
     segment_photos: segPhotos,
     prompt, frames,
     chain: segCount, merge: state.merge, chain_continue: !!state.chainContinue, segment_prompts: segPrompts,
@@ -346,6 +400,13 @@ async function pollJob(){
         state.pollTimer = setTimeout(pollJob, 900);
         return;
       }
+    } else if (wasRunning) {
+      // 后端服务被重启后内存中的当前任务丢失，及时解除假“运行中”画面并刷新历史，避免误以为仍在执行
+      $("#phase").parentElement.classList.remove("running");
+      $("#phase").textContent = "服务已重启，原任务已中断（可在下方「历史作品」点击「▶ 继续生成」）";
+      $("#bar").classList.remove("indet");
+      loadHistory();
+      if (typeof uiToast === "function") uiToast("检测到后端服务已重启，原任务已中断；已完成的分段已保存在历史作品中，可点「继续生成」", "warn");
     }
     // 刚结束一个任务且队列仍有任务时，短暂补轮询，防止错过 advance_queue 自动接棒下一任务
     if ((wasRunning || state.pollNextTries > 0) && (data.queue || []).length > 0 && state.pollNextTries < 4) {

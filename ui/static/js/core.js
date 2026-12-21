@@ -20,6 +20,17 @@ const MODE_HINTS = {
 const MODE_NAMES = { ref:"人物参考", i2v:"首帧图生视频", t2v:"文生视频" };
 
 function escapeHtml(s){ return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+function isMissingPhoto(p){ return !!(p && p.missing); }
+function isValidPhoto(p){ return !!(p && !p.missing && p.path); }
+function makeMissingPhoto(ref){
+  const r = String(ref || "").trim() || "缺失图片";
+  return { missing: true, ref: r, name: r, path: "", url: "" };
+}
+function clonePhotoSlot(p){
+  if (!p) return null;
+  if (isMissingPhoto(p)) return makeMissingPhoto(p.ref || p.name);
+  return { path: p.path, url: p.url, name: p.name };
+}
 
 const PINNED_CATS_KEY = "tela_pinned_cats_v1";
 const PRESET_CATS = ["人物", "男主", "女主", "姿势", "场景", "服装", "道具", "特写", "全身", "表情", "构图", "光影"];

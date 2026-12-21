@@ -87,7 +87,10 @@ function updatePoseStatus(){
   if (!pl.total) return;
   const t = state.poseTarget;
   const where = (typeof t === "number" && t >= 2) ? `第 ${t} 段` : "主参考";
-  $("#poseStatus").textContent = `点击「加入配方」导入为参考照片 · ${where}已选 ${poseTargetList().length}/${maxPhotos()} 张`;
+  const list = poseTargetList();
+  const validCnt = list.filter(isValidPhoto).length;
+  const missCnt = list.length - validCnt;
+  $("#poseStatus").textContent = `点击「加入配方」导入为参考照片 · ${where}已选 ${validCnt}/${maxPhotos()} 张` + (missCnt ? `（${missCnt} 缺失占位将优先补入）` : "");
 }
 function applyPoseAngleToCard(card, g, angleLabel){
   if (!card || !g) return;
@@ -100,7 +103,7 @@ function applyPoseAngleToCard(card, g, angleLabel){
   if (angleEl) angleEl.textContent = a.angle;
   card.querySelectorAll(".pose-angle-btn").forEach(b => b.classList.toggle("on", b.dataset.angle === a.angle));
   const up = poseUploadFor(a.id);
-  const sel = up ? poseTargetList().some(p => p.path === up.path) : false;
+  const sel = up ? poseTargetList().some(p => isValidPhoto(p) && p.path === up.path) : false;
   const addBtn = card.querySelector(".pose-add");
   if (addBtn) {
     addBtn.classList.toggle("on", sel);
@@ -126,7 +129,7 @@ function renderPoseGrid(){
       const cur = poseAngleOf(g);
       if (!cur) return "";
       const up = poseUploadFor(cur.id);
-      const sel = up ? poseTargetList().some(p => p.path === up.path) : false;
+      const sel = up ? poseTargetList().some(p => isValidPhoto(p) && p.path === up.path) : false;
       const angleBtns = g.angles.map(a => `<button type="button" class="pose-angle-btn ${a.angle === cur.angle ? "on" : ""}" data-angle="${escapeHtml(a.angle)}" title="${escapeHtml(a.angle)}">
           <img src="${a.thumb_url}" loading="lazy" alt="${escapeHtml(a.angle)}"><span>${escapeHtml(a.angle)}</span>
         </button>`).join("");
@@ -180,14 +183,15 @@ async function pickPoseFromLib(g, angleLabel, card){
   const isSeg = (typeof t === "number" && t >= 2);
   const list = poseTargetList();
   const up = poseUploadFor(a.id);
-  if (up && list.some(p => p.path === up.path)) {
-    const idx = list.findIndex(p => p.path === up.path);
+  if (up && list.some(p => isValidPhoto(p) && p.path === up.path)) {
+    const idx = list.findIndex(p => isValidPhoto(p) && p.path === up.path);
     list.splice(idx, 1);
     if (isSeg) renderChainPrompts(); else afterPhotosChanged();
     refreshPoseCard(card);
     return;
   }
-  if (state.mode === "ref" && list.length >= maxPhotos()) {
+  const hasMissSlot = list.some(isMissingPhoto);
+  if (state.mode === "ref" && !hasMissSlot && list.length >= maxPhotos()) {
     uiToast(`最多选择 ${maxPhotos()} 张参考照片`, "warn");
     return;
   }
@@ -203,9 +207,11 @@ async function pickPoseFromLib(g, angleLabel, card){
     else if (isSeg && state.mode !== "ref") {
       state.segmentPhotos[t] = [{ path: u.path, url: u.url, name: u.name }];
       state.segUseMain[t] = false;
-    } else if (!list.some(p => p.path === u.path)) {
+    } else if (!list.some(p => isValidPhoto(p) && p.path === u.path)) {
       if (isSeg && typeof state.segUseMain[t] !== "boolean") state.segUseMain[t] = segUsesMain(t);
-      list.push({ path: u.path, url: u.url, name: u.name });
+      const firstMiss = list.findIndex(isMissingPhoto);
+      if (firstMiss >= 0) list[firstMiss] = { path: u.path, url: u.url, name: u.name };
+      else list.push({ path: u.path, url: u.url, name: u.name });
     }
     if (isSeg) renderChainPrompts(); else afterPhotosChanged();
     refreshPoseCard(card);

@@ -1,7 +1,7 @@
 /* Tela Studio · 参考图片选择、上传列表、替换与图片网格 */
 /* ---------- 参考图片管理（支持多人物照片） ---------- */
 function maxPhotos(){ return state.mode === "ref" ? 8 : 1; }
-function photoIndex(path){ return state.photos.findIndex(p => p.path === path); }
+function photoIndex(path){ return state.photos.findIndex(p => isValidPhoto(p) && p.path === path); }
 function isSelected(path){ return photoIndex(path) >= 0; }
 
 function applyPhotoVisibility(){
@@ -14,11 +14,15 @@ function updatePhotoMapping(){
   const box = $("#photoMapping");
   if (!state.photos.length) { box.innerHTML = ""; return; }
   if (state.mode === "ref") {
-    box.innerHTML = "已选参考图对应关系：" + state.photos.map((p, i) =>
-      `<b>&lt;Picture ${i + 1}&gt; / &lt;Subject ${i + 1}&gt;</b> = ${escapeHtml(p.name)}`).join("　")
-      + (state.photos.length >= 2 ? '　<span style="color:var(--accent)">多人提示词可用模板「双人合唱（多人物参考）」</span>' : "");
+    box.innerHTML = "已选参考图对应关系：" + state.photos.map((p, i) => isMissingPhoto(p)
+      ? `<b>&lt;Picture ${i + 1}&gt;</b> = <span style="color:var(--warn)">缺失（${escapeHtml(p.ref || p.name)}，点击上方槽位补选）</span>`
+      : `<b>&lt;Picture ${i + 1}&gt; / &lt;Subject ${i + 1}&gt;</b> = ${escapeHtml(p.name)}`).join("　")
+      + (state.photos.filter(isValidPhoto).length >= 2 ? '　<span style="color:var(--accent)">多人提示词可用模板「双人合唱（多人物参考）」</span>' : "");
   } else {
-    box.innerHTML = "当前图片：" + escapeHtml(state.photos[0].name);
+    const p0 = state.photos[0];
+    box.innerHTML = isMissingPhoto(p0)
+      ? `<span style="color:var(--warn)">当前图片缺失（${escapeHtml(p0.ref || p0.name)}），请点击上方槽位补选</span>`
+      : ("当前图片：" + escapeHtml(p0.name));
   }
 }
 
@@ -81,11 +85,12 @@ function removeDeletedUploads(names){
   const set = new Set(names || []);
   if (!set.size) return;
   const paths = new Set(state.uploads.filter(u => set.has(u.name)).map(u => u.path));
-  state.photos = state.photos.filter(p => !set.has(p.name) && !paths.has(p.path));
+  state.photos = state.photos.filter(p => isMissingPhoto(p) || (!set.has(p.name) && !paths.has(p.path)));
   Object.keys(state.segmentPhotos).forEach(seg => {
-    state.segmentPhotos[seg] = (state.segmentPhotos[seg] || []).filter(p => !set.has(p.name) && !paths.has(p.path));
+    state.segmentPhotos[seg] = (state.segmentPhotos[seg] || []).filter(p => isMissingPhoto(p) || (!set.has(p.name) && !paths.has(p.path)));
   });
-  if (state.replaceTarget && state.replaceTarget.index >= state.photos.length) closeReplaceModal();
+  const rtList = replaceTargetList();
+  if (state.replaceTarget && (!rtList || state.replaceTarget.index >= rtList.length)) closeReplaceModal();
   if ($("#segPhotoModal").classList.contains("open")) renderSegPhotoPool();
   if ($("#segApplyMainModal") && $("#segApplyMainModal").classList.contains("open")) closeSegApplyMainModal();
   if ($("#replaceModal").classList.contains("open")) renderReplaceGrid();
@@ -103,19 +108,41 @@ function refreshPhotoUI(){
 function renderSelected(){
   const drop = $("#drop");
   const n = state.photos.length;
-  $("#photoName").textContent = n ? (state.mode === "ref" ? `已选 ${n} 张` : "已选 1 张") : "";
+  const validN = state.photos.filter(isValidPhoto).length;
+  const missN = n - validN;
+  $("#photoName").textContent = n
+    ? (state.mode === "ref"
+      ? `已选 ${validN} 张` + (missN ? ` · ${missN} 缺失` : "")
+      : (missN ? "首帧缺失（待补选）" : "已选 1 张"))
+    : "";
   if (!n) {
     drop.innerHTML = `<div class="hint" id="dropHint">点击或拖拽上传照片（可多选）<br><b>支持 JPG / PNG / WEBP · 最多 8 张</b></div>`;
   } else {
-    drop.innerHTML = `<div class="drop-list">` + state.photos.map((p, i) => `<div class="drop-thumb" title="${escapeHtml(p.name)}（点击替换该位置）" data-short="${escapeHtml(shortName(p.name))}">
+    drop.innerHTML = `<div class="drop-list">` + state.photos.map((p, i) => {
+      const mvHtml = n > 1 ? `<div class="mv"><button type="button" data-act="mv" data-d="-1" data-i="${i}" title="前移" ${i === 0 ? "disabled" : ""}>‹</button><button type="button" data-act="mv" data-d="1" data-i="${i}" title="后移" ${i === n - 1 ? "disabled" : ""}>›</button></div>` : "";
+      if (isMissingPhoto(p)) {
+        const ref = p.ref || p.name || "缺失图片";
+        return `<div class="drop-thumb missing" title="缺失参考图：${escapeHtml(ref)}（保留位置 <Picture ${i + 1}>，点击补选图片）" data-short="${escapeHtml(shortName(ref))}">
+          <span class="num miss">${i + 1}</span>
+          ${mvHtml}
+          <div class="miss-ico">缺失</div>
+          <div class="miss-nm">${escapeHtml(shortName(ref))}</div>
+          <div class="acts">
+            <button type="button" data-act="replace" data-i="${i}" title="选择图片填入该位置">补选</button>
+            <button type="button" class="danger" data-act="rm" data-i="${i}" title="移除该缺失占位">删除</button>
+          </div>
+        </div>`;
+      }
+      return `<div class="drop-thumb" title="${escapeHtml(p.name)}（点击替换该位置）" data-short="${escapeHtml(shortName(p.name))}">
         <img src="${imgSrc(p)}">
         <span class="num">${i + 1}</span>
-        ${n > 1 ? `<div class="mv"><button type="button" data-act="mv" data-d="-1" data-i="${i}" title="前移" ${i === 0 ? "disabled" : ""}>‹</button><button type="button" data-act="mv" data-d="1" data-i="${i}" title="后移" ${i === n - 1 ? "disabled" : ""}>›</button></div>` : ""}
+        ${mvHtml}
         <div class="acts">
           <button type="button" data-act="replace" data-i="${i}" title="替换为其他图片">替换</button>
           <button type="button" class="danger" data-act="rm" data-i="${i}" title="移除这张参考图">删除</button>
         </div>
-      </div>`).join("") + `<div class="drop-add" id="dropAdd" title="添加照片">＋</div></div>`;
+      </div>`;
+    }).join("") + `<div class="drop-add" id="dropAdd" title="添加照片">＋</div></div>`;
     drop.querySelectorAll("[data-act='rm']").forEach(btn => {
       btn.onclick = (e) => { e.stopPropagation(); state.photos.splice(parseInt(btn.dataset.i, 10), 1); afterPhotosChanged(); };
     });
@@ -152,20 +179,44 @@ function togglePhoto(path, url, name){
     afterPhotosChanged();
     return;
   }
-  if (idx >= 0) state.photos.splice(idx, 1);
-  else if (state.photos.length >= maxPhotos()) { uiToast(`最多选择 ${maxPhotos()} 张参考照片`, "warn"); return; }
-  else state.photos.push({ path, url, name });
+  if (idx >= 0) {
+    state.photos.splice(idx, 1);
+  } else {
+    const firstMiss = state.photos.findIndex(isMissingPhoto);
+    if (firstMiss >= 0) {
+      state.photos[firstMiss] = { path, url, name };
+    } else if (state.photos.length >= maxPhotos()) {
+      uiToast(`最多选择 ${maxPhotos()} 张参考照片`, "warn");
+      return;
+    } else {
+      state.photos.push({ path, url, name });
+    }
+  }
   afterPhotosChanged();
 }
 
 function clearPhoto(){ state.photos = []; afterPhotosChanged(); }
 function shortName(n){ n = String(n || "").replace(/\.[^.]+$/, ""); return n.length > 14 ? n.slice(0, 6) + "…" + n.slice(-6) : n; }
 
-/* ---------- 替换参考图（保持槽位顺序） ---------- */
-function openReplaceModal(index){
-  state.replaceTarget = { index };
+/* ---------- 替换参考图（保持槽位顺序，支持主参考图与任意分段槽位） ---------- */
+function replaceTargetList(){
+  const t = state.replaceTarget;
+  if (!t) return null;
+  if (typeof t.seg === "number" && t.seg >= 2) {
+    return state.segmentPhotos[t.seg] || (state.segmentPhotos[t.seg] = []);
+  }
+  return state.photos;
+}
+function openReplaceModal(index, seg){
+  const targetSeg = (typeof seg === "number" && seg >= 2) ? seg : null;
+  state.replaceTarget = { index, seg: targetSeg };
   state.replaceCatFilter = state.photoCatFilter || "";
-  $("#replaceTitle").textContent = `替换第 ${index + 1} 张参考图`;
+  const list = replaceTargetList();
+  const cur = list ? list[index] : null;
+  const where = targetSeg ? `第 ${targetSeg} 段` : "主参考";
+  $("#replaceTitle").textContent = isMissingPhoto(cur)
+    ? `补选${where}位置 ${index + 1}（原缺失：${cur.ref || cur.name}）`
+    : `替换${where}第 ${index + 1} 张参考图`;
   $("#replaceStatus").textContent = "";
   renderReplaceGrid();
   $("#replaceModal").classList.add("open");
@@ -191,10 +242,11 @@ function renderReplaceGrid(){
   }
   const rlist = state.uploads.filter(u => catFilterMatch(u, rf));
   if (!rlist.length) { box.innerHTML = '<div class="mgr-empty" style="grid-column:1/-1">该分类下暂无图片</div>'; return; }
-  const cur = state.replaceTarget ? state.photos[state.replaceTarget.index] : null;
+  const list = replaceTargetList();
+  const cur = (state.replaceTarget && list) ? list[state.replaceTarget.index] : null;
   box.innerHTML = rlist.slice(0, 200).map(u => {
     const cats = uploadCatsOf(u);
-    const isCur = cur && cur.path === u.path;
+    const isCur = isValidPhoto(cur) && cur.path === u.path;
     return `<div class="mgr-item replace-item ${isCur ? "cur" : ""}" data-path="${escapeHtml(u.path)}" title="${escapeHtml(u.name)}${cats.length ? " · " + escapeHtml(cats.join(" / ")) : ""}">
       <img src="${imgSrc(u)}" loading="lazy" data-pick="${escapeHtml(u.path)}">
       <div class="info"><div class="nm">${escapeHtml(u.name)}</div><div class="mgr-cats">${cats.length ? cats.map(c => `<span class="cat-tag">${escapeHtml(c)}</span>`).join("") : `<span class="cat-tag none">未分类</span>`}</div></div>
@@ -207,25 +259,33 @@ function renderReplaceGrid(){
 }
 function pickReplacement(path){
   const t = state.replaceTarget;
-  if (!t || t.index < 0 || t.index >= state.photos.length) { closeReplaceModal(); return; }
+  const list = replaceTargetList();
+  if (!t || !list || t.index < 0 || t.index >= list.length) { closeReplaceModal(); return; }
   const u = state.uploads.find(x => x.path === path);
   if (!u) return;
   const item = { path: u.path, url: u.url, name: u.name };
-  const curIdx = state.photos.findIndex(p => p.path === path);
+  const curIdx = list.findIndex(p => isValidPhoto(p) && p.path === path);
   if (curIdx === t.index) { closeReplaceModal(); return; }
   if (curIdx >= 0) {
-    const old = state.photos[t.index];
-    state.photos[curIdx] = old;
-    state.photos[t.index] = item;
+    const old = list[t.index];
+    list[curIdx] = old;
+    list[t.index] = item;
   } else {
-    state.photos[t.index] = item;
+    list[t.index] = item;
   }
-  afterPhotosChanged();
+  if (t.seg) {
+    renderChainPrompts();
+    if ($("#segPhotoModal").classList.contains("open")) renderSegPhotoPool();
+    if ($("#segApplyMainModal") && $("#segApplyMainModal").classList.contains("open")) renderSegApplyMainModal();
+  } else {
+    afterPhotosChanged();
+  }
   closeReplaceModal();
 }
 async function replaceByUpload(file){
   const t = state.replaceTarget;
-  if (!t || !file || t.index < 0 || t.index >= state.photos.length) { closeReplaceModal(); return; }
+  const list = replaceTargetList();
+  if (!t || !list || !file || t.index < 0 || t.index >= list.length) { closeReplaceModal(); return; }
   $("#replaceStatus").textContent = "上传中…";
   try {
     const res = await fetch("/api/upload?name=" + encodeURIComponent(file.name), { method:"POST", body: file });
@@ -233,9 +293,16 @@ async function replaceByUpload(file){
     if (!data.path) { $("#replaceStatus").textContent = "上传失败"; return; }
     const ures = await fetch("/api/uploads");
     applyUploadsPayload(await ures.json());
-    if (t.index >= state.photos.length) { closeReplaceModal(); return; }
-    state.photos[t.index] = { path: data.path, url: data.url, name: data.name || file.name };
-    afterPhotosChanged();
+    const curList = replaceTargetList();
+    if (!curList || t.index >= curList.length) { closeReplaceModal(); return; }
+    curList[t.index] = { path: data.path, url: data.url, name: data.name || file.name };
+    if (t.seg) {
+      renderChainPrompts();
+      if ($("#segPhotoModal").classList.contains("open")) renderSegPhotoPool();
+      if ($("#segApplyMainModal") && $("#segApplyMainModal").classList.contains("open")) renderSegApplyMainModal();
+    } else {
+      afterPhotosChanged();
+    }
     closeReplaceModal();
   } catch(e) { $("#replaceStatus").textContent = "上传失败：" + e; }
 }
@@ -361,9 +428,11 @@ async function uploadFiles(files, onProgress, opts){
         added++;
         const savedName = data.name || arr[i].name;
         if (state.mode !== "ref") {
-          if (!fromMgr || !state.photos.length) state.photos = [{ path: data.path, url: data.url, name: savedName }];
-        } else if (!fromMgr && state.photos.length < maxPhotos() && !isSelected(data.path)) {
-          state.photos.push({ path: data.path, url: data.url, name: savedName });
+          if (!fromMgr || !state.photos.some(isValidPhoto)) state.photos = [{ path: data.path, url: data.url, name: savedName }];
+        } else if (!fromMgr && !isSelected(data.path)) {
+          const firstMiss = state.photos.findIndex(isMissingPhoto);
+          if (firstMiss >= 0) state.photos[firstMiss] = { path: data.path, url: data.url, name: savedName };
+          else if (state.photos.length < maxPhotos()) state.photos.push({ path: data.path, url: data.url, name: savedName });
         }
       }
     } catch(e){}

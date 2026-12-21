@@ -15,21 +15,37 @@ function resolveSegPhotos(i){
   }
   if (!segUsesMain(i)) return own.length ? own.slice(0, maxPhotos()) : state.photos.slice(0, maxPhotos());
   const out = [], seen = new Set();
-  state.photos.concat(own).forEach(p => { if (p && !seen.has(p.path)) { seen.add(p.path); out.push(p); } });
+  state.photos.forEach(p => {
+    if (!p) return;
+    if (isMissingPhoto(p)) { out.push(p); return; }
+    if (!seen.has(p.path)) { seen.add(p.path); out.push(p); }
+  });
+  own.forEach(p => {
+    if (!isValidPhoto(p)) return;
+    if (!seen.has(p.path)) { seen.add(p.path); out.push(p); }
+  });
   return out.slice(0, maxPhotos());
 }
 function segPhotoSummary(i){
-  const own = (state.segmentPhotos[i] || []).length, main = state.photos.length;
+  const ownList = state.segmentPhotos[i] || [];
+  const own = ownList.length;
+  const ownValid = ownList.filter(isValidPhoto).length;
+  const ownMiss = own - ownValid;
+  const mainValid = state.photos.filter(isValidPhoto).length;
+  const mainMiss = state.photos.length - mainValid;
   if (state.mode !== "ref") {
-    if (segUsesMain(i)) return main ? `使用主首帧图（单图模式，本段图不生效）` : `未选择首帧图`;
-    return own ? `仅用本段首帧图（1 张）` : `❗ 未选本段图，将仍使用主首帧图`;
+    if (segUsesMain(i)) return mainValid ? `使用主首帧图（单图模式，本段图不生效）` : (mainMiss ? `主首帧图缺失（请先补选）` : `未选择首帧图`);
+    if (ownValid) return `仅用本段首帧图（1 张）`;
+    if (ownMiss) return `⚠️ 本段首帧图缺失（点击缺失槽位补选）`;
+    return `❗ 未选本段图，将仍使用主首帧图`;
   }
   if (segUsesMain(i)) {
     const total = resolveSegPhotos(i).length;
-    if (!own) return `沿用全部主图（${main} 张）`;
-    return `全部主图 ${main} + 本段 ${own} → 共 ${total} 张` + (main + own > total ? `（重复或超出 ${maxPhotos()} 张已去除）` : "");
+    if (!ownValid) return `沿用全部主图（${mainValid} 张${mainMiss ? ` · ${mainMiss} 缺失` : ""}）`;
+    return `全部主图 ${mainValid} + 本段 ${ownValid} → 共 ${total} 张` + (mainValid + ownValid > total ? `（重复或超出 ${maxPhotos()} 张已去除）` : "");
   }
-  return own ? `本段独立参考图（${own} 张）` : `❗ 未选本段图，将仍使用主参考图；请点「选择参考图」`;
+  if (ownMiss) return `本段参考图：${ownValid} 张有效 · ${ownMiss} 缺失占位（点缺失槽位补选或用「一键使用主参考图」）`;
+  return ownValid ? `本段独立参考图（${ownValid} 张）` : `❗ 未选本段图，将仍使用主参考图；请点「选择参考图」`;
 }
 function setSegUseMain(i, v){
   state.segUseMain[i] = !!v;
@@ -55,7 +71,12 @@ function renderSegPhotoPool(){
   const list = state.segmentPhotos[seg] || [];
   const resolved = resolveSegPhotos(seg);
   const useMain = segUsesMain(seg);
-  $("#segPhotoCount").textContent = `本段已选 ${list.length}/${maxPhotos()} 张 · ` + segPhotoSummary(seg);
+  const missSlots = [];
+  list.forEach((p, idx) => { if (isMissingPhoto(p)) missSlots.push(idx + 1); });
+  const validCnt = list.filter(isValidPhoto).length;
+  $("#segPhotoCount").textContent = `本段已选 ${validCnt}/${maxPhotos()} 张`
+    + (missSlots.length ? `（位置 ${missSlots.join("、")} 缺失，点击下方图片按顺序自动补入）` : "")
+    + " · " + segPhotoSummary(seg);
   const um = $("#segUseMain");
   if (um) um.checked = useMain;
   const bar = $("#segCatBar");
@@ -77,9 +98,9 @@ function renderSegPhotoPool(){
     return;
   }
   box.innerHTML = filtered.slice(0, 120).map(u => {
-    const ownIdx = list.findIndex(p => p.path === u.path);
-    const mainIdx = state.photos.findIndex(p => p.path === u.path);
-    const realIdx = resolved.findIndex(p => p.path === u.path);
+    const ownIdx = list.findIndex(p => isValidPhoto(p) && p.path === u.path);
+    const mainIdx = state.photos.findIndex(p => isValidPhoto(p) && p.path === u.path);
+    const realIdx = resolved.findIndex(p => isValidPhoto(p) && p.path === u.path);
     const numBadge = ownIdx >= 0
       ? (realIdx >= 0 ? `<span class="num">${realIdx + 1}</span>` : `<span class="num" style="background:var(--err)" title="超出上限不会生效">超</span>`)
       : "";
@@ -91,15 +112,24 @@ function renderSegPhotoPool(){
     const u = state.uploads.find(x => x.path === path);
     if (!u) return;
     const arr = state.segmentPhotos[seg] || (state.segmentPhotos[seg] = []);
-    const idx = arr.findIndex(p => p.path === path);
-    if (idx >= 0) arr.splice(idx, 1);
-    else if (state.mode !== "ref") {
+    const idx = arr.findIndex(p => isValidPhoto(p) && p.path === path);
+    if (idx >= 0) {
+      arr.splice(idx, 1);
+    } else if (state.mode !== "ref") {
       state.segmentPhotos[seg] = [{ path: u.path, url: u.url, name: u.name }];
       state.segUseMain[seg] = false;
-    } else if (arr.length >= maxPhotos()) { uiToast(`最多选择 ${maxPhotos()} 张参考照片`, "warn"); return; }
-    else {
-      if (typeof state.segUseMain[seg] !== "boolean") state.segUseMain[seg] = segUsesMain(seg);
-      arr.push({ path: u.path, url: u.url, name: u.name });
+    } else {
+      const firstMiss = arr.findIndex(isMissingPhoto);
+      if (firstMiss >= 0) {
+        if (typeof state.segUseMain[seg] !== "boolean") state.segUseMain[seg] = segUsesMain(seg);
+        arr[firstMiss] = { path: u.path, url: u.url, name: u.name };
+      } else if (arr.length >= maxPhotos()) {
+        uiToast(`最多选择 ${maxPhotos()} 张参考照片`, "warn");
+        return;
+      } else {
+        if (typeof state.segUseMain[seg] !== "boolean") state.segUseMain[seg] = segUsesMain(seg);
+        arr.push({ path: u.path, url: u.url, name: u.name });
+      }
     }
     renderSegPhotoPool();
     renderChainPrompts();

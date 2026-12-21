@@ -4,7 +4,7 @@ let _samState = null;
 let _samToastTimer = null;
 
 function isPoseRefPhoto(p){
-  if (!p) return false;
+  if (!isValidPhoto(p)) return false;
   if (/^pose_/i.test(p.name || "")) return true;
   const u = (state.uploads || []).find(x => x.path === p.path || x.name === p.name);
   return u ? uploadCatsOf(u).includes("姿势") : false;
@@ -20,20 +20,25 @@ function showSegBulkToast(text){
 
 function inspectSegSlot(segIdx, segNums){
   const unique = new Map();
+  const missingRefs = new Set();
   let emptyCnt = 0;
+  let missingCnt = 0;
   let poseCnt = 0;
   for (const s of segNums) {
     const arr = state.segmentPhotos[s] || [];
     const p = arr[segIdx] || null;
     if (!p) {
       emptyCnt++;
+    } else if (isMissingPhoto(p)) {
+      missingCnt++;
+      missingRefs.add(p.ref || p.name || "缺失图片");
     } else {
       if (!unique.has(p.path)) unique.set(p.path, p);
       if (isPoseRefPhoto(p)) poseCnt++;
     }
   }
-  const filledCnt = segNums.length - emptyCnt;
-  return { unique, emptyCnt, filledCnt, poseCnt };
+  const filledCnt = segNums.length - emptyCnt - missingCnt;
+  return { unique, emptyCnt, missingCnt, missingRefs, filledCnt, poseCnt };
 }
 
 function describeSegSlot(segIdx, segNums){
@@ -41,27 +46,37 @@ function describeSegSlot(segIdx, segNums){
   if (!segNums.length) return { text: `未选择目标分段`, warn: false };
   const info = inspectSegSlot(segIdx, segNums);
   if (info.filledCnt === 0) {
+    if (info.missingCnt > 0) {
+      const refs = Array.from(info.missingRefs).slice(0, 2).map(shortName).join("、") + (info.missingRefs.size > 2 ? " 等" : "");
+      return {
+        text: `目标分段位置 ${slotNum} 当前有 ${info.missingCnt} 段为缺失占位（${refs}）`
+          + (info.emptyCnt ? `，另有 ${info.emptyCnt} 段为空` : "")
+          + `，勾选后将直接补齐`,
+        warn: false,
+      };
+    }
     return { text: `目标分段位置 ${slotNum} 当前均为空（将直接填入）`, warn: false };
   }
+  const tailNote = [];
+  if (info.missingCnt) tailNote.push(`${info.missingCnt} 段缺失占位`);
+  if (info.emptyCnt) tailNote.push(`${info.emptyCnt} 段为空`);
+  const extra = tailNote.length ? `（另有 ${tailNote.join("、")}）` : "";
   if (info.unique.size === 1) {
     const only = Array.from(info.unique.values())[0];
-    const base = `目标分段位置 ${slotNum} 当前${info.emptyCnt ? `${info.filledCnt} 段` : "均"}为：${shortName(only.name)}`
-      + (info.emptyCnt ? `（另有 ${info.emptyCnt} 段为空）` : "");
+    const base = `目标分段位置 ${slotNum} 当前${tailNote.length ? `${info.filledCnt} 段` : "均"}为：${shortName(only.name)}${extra}`;
     if (info.poseCnt > 0) return { text: base + "（疑似姿势图）", warn: true };
     return { text: base, warn: false };
   }
   return {
-    text: `⚠ 目标分段位置 ${slotNum} 当前有 ${info.unique.size} 种不同图`
-      + (info.emptyCnt ? `（另有 ${info.emptyCnt} 段为空）` : "")
-      + `，勾选后将会覆盖`,
+    text: `⚠ 目标分段位置 ${slotNum} 当前有 ${info.unique.size} 种不同图${extra}，勾选后将会覆盖`,
     warn: true,
   };
 }
 
 function computeSegApplyResult(seg, plan){
-  const base = (state.segmentPhotos[seg] || []).map(p => ({ path: p.path, url: p.url, name: p.name }));
+  const base = (state.segmentPhotos[seg] || []).map(clonePhotoSlot).filter(Boolean);
   const limit = maxPhotos();
-  const active = (plan.rows || []).filter(r => r.checked && state.photos[r.mainIdx]);
+  const active = (plan.rows || []).filter(r => r.checked && isValidPhoto(state.photos[r.mainIdx]));
   if (!active.length) {
     return { before: base, after: base.slice(), changedIdx: new Set(), shifted: false, overflow: false, overwroteExisting: false };
   }
@@ -71,14 +86,14 @@ function computeSegApplyResult(seg, plan){
       return { path: p.path, url: p.url, name: p.name };
     });
     const seen = new Set(picked.map(p => p.path));
-    const rest = base.filter(p => p && !seen.has(p.path));
+    const rest = base.filter(p => isValidPhoto(p) && !seen.has(p.path));
     const combined = picked.concat(rest);
     const out = combined.slice(0, limit);
     const changedIdx = new Set();
     for (let i = 0; i < Math.min(picked.length, limit); i++) changedIdx.add(i);
     return { before: base, after: out, changedIdx, shifted: false, overflow: combined.length > limit, overwroteExisting: false };
   }
-  // 按位置替换模式
+  // 按位置替换模式（缺失占位对象在 arr 中保留原槽位，避免后续位置编号错位）
   const sorted = active.slice().sort((a, b) => a.segIdx - b.segIdx);
   const arr = base.slice();
   const replacedSlotSet = new Set();
@@ -87,7 +102,7 @@ function computeSegApplyResult(seg, plan){
   for (const r of sorted) {
     const p = state.photos[r.mainIdx];
     const copy = { path: p.path, url: p.url, name: p.name };
-    if (r.segIdx < base.length && base[r.segIdx]) overwroteExisting = true;
+    if (r.segIdx < base.length && isValidPhoto(base[r.segIdx])) overwroteExisting = true;
     if (r.segIdx > arr.length) shifted = true;
     arr[r.segIdx] = copy;
     replacedSlotSet.add(r.segIdx);
@@ -119,8 +134,8 @@ function getSamDuplicateTargets(st){
 function openSegApplyMainModal(){
   const n = currentChainSegs();
   if (n <= 1 || state.mode === "t2v") return;
-  if (!state.photos.length) {
-    uiToast("请先在上方选择主参考图，再执行「一键使用主参考图」", "warn");
+  if (!state.photos.some(isValidPhoto)) {
+    uiToast("请先在上方选择至少 1 张主参考图，再执行「一键使用主参考图」", "warn");
     return;
   }
   const segs = [];
@@ -131,10 +146,15 @@ function openSegApplyMainModal(){
   const preferPrepend = state.mode === "ref"
     && segs.every(s => segUsesMain(s))
     && slot0Info.filledCnt > 0
+    && slot0Info.missingCnt === 0
     && slot0Info.poseCnt === slot0Info.filledCnt
+    && isValidPhoto(mainList[0])
     && !isPoseRefPhoto(mainList[0]);
 
   const rows = mainList.map((p, mIdx) => {
+    if (!isValidPhoto(p)) {
+      return { mainIdx: mIdx, segIdx: mIdx, checked: false, missing: true, skipHint: `主参考图位置 ${mIdx + 1}（${p ? (p.ref || p.name) : "缺失"}）尚未补选` };
+    }
     const info = inspectSegSlot(mIdx, segs);
     const mainIsPose = isPoseRefPhoto(p);
     let skip = false;
@@ -147,14 +167,14 @@ function openSegApplyMainModal(){
     } else if (info.unique.size > 1) {
       skip = true;
       skipHint = `各段位置 ${mIdx + 1} 有 ${info.unique.size} 种不同图，默认保留原图`;
-    } else if (mainIsPose && (info.poseCnt > 0 || (mainList.length > 1 && info.filledCnt === 0))) {
+    } else if (mainIsPose && (info.poseCnt > 0 || (mainList.length > 1 && info.filledCnt === 0 && info.missingCnt === 0))) {
       skip = true;
       skipHint = `主图 ${mIdx + 1} 为姿势参考图，默认不覆盖各段`;
     } else if (mainList.length > 1 && info.filledCnt > 0 && info.poseCnt === info.filledCnt && !mainIsPose) {
       skip = true;
       skipHint = `各段位置 ${mIdx + 1} 当前为姿势图，默认不覆盖`;
     }
-    return { mainIdx: mIdx, segIdx: mIdx, checked: !skip, skipHint };
+    return { mainIdx: mIdx, segIdx: mIdx, checked: !skip, missing: false, skipHint };
   });
 
   _samState = {
@@ -185,7 +205,7 @@ function samTargetSegList(){
 function renderSegApplyMainModal(){
   const st = _samState;
   if (!st) return;
-  if (!state.photos.length || currentChainSegs() <= 1) {
+  if (!state.photos.some(isValidPhoto) || currentChainSegs() <= 1) {
     closeSegApplyMainModal();
     return;
   }
@@ -219,6 +239,25 @@ function renderSegApplyMainModal(){
   listBox.innerHTML = st.rows.map((r, rIdx) => {
     const p = state.photos[r.mainIdx];
     if (!p) return "";
+    if (!isValidPhoto(p)) {
+      const ref = p.ref || p.name || "缺失图片";
+      return `<div class="sam-row miss-main" data-ridx="${rIdx}">
+        <label class="sam-chk-wrap" title="该主图位置尚未补选，暂不可套用">
+          <input type="checkbox" disabled>
+        </label>
+        <div class="sam-thumb miss">
+          <span class="num">主${r.mainIdx + 1}</span>
+          <span class="miss-txt">缺失</span>
+        </div>
+        <div class="sam-mid">
+          <div class="sam-name" title="${escapeHtml(ref)}">
+            <b>主参考图 ${r.mainIdx + 1}</b>
+            <span>${escapeHtml(ref)}（缺失占位）</span>
+          </div>
+          <div class="sam-slot-info warn">请先在左侧主参考图补选位置 ${r.mainIdx + 1} 后再套用到各段</div>
+        </div>
+      </div>`;
+    }
     const isDup = st.mode === "replace" && r.checked && dups.has(r.segIdx);
     const slotInfo = st.mode === "replace" ? describeSegSlot(r.segIdx, targetSegs) : null;
     if (st.mode === "prepend" && r.checked) prependPos++;
@@ -272,11 +311,11 @@ function renderSegApplyMainModal(){
       }
     };
   });
-  listBox.querySelectorAll(".sam-row").forEach(rowEl => {
+  listBox.querySelectorAll(".sam-row:not(.miss-main)").forEach(rowEl => {
     rowEl.onclick = (e) => {
       if (e.target.closest("input,select,label,button")) return;
       const idx = parseInt(rowEl.dataset.ridx, 10);
-      if (st.rows[idx]) { st.rows[idx].checked = !st.rows[idx].checked; renderSegApplyMainModal(); }
+      if (st.rows[idx] && !st.rows[idx].missing) { st.rows[idx].checked = !st.rows[idx].checked; renderSegApplyMainModal(); }
     };
   });
 
@@ -300,7 +339,7 @@ function renderSegApplyMainModal(){
   });
 
   // 预览与校验
-  const activeRows = st.rows.filter(r => r.checked && state.photos[r.mainIdx]);
+  const activeRows = st.rows.filter(r => r.checked && isValidPhoto(state.photos[r.mainIdx]));
   const errEl = $("#samErr");
   const warnEl = $("#samWarn");
   const prevBox = $("#samPreview");
@@ -343,6 +382,13 @@ function renderSegApplyMainModal(){
     if (!arr.length) return '<span class="sam-empty-slot">无本段图</span>';
     return arr.map((p, idx) => {
       const hi = highlightSet && highlightSet.has(idx);
+      if (isMissingPhoto(p)) {
+        const ref = p.ref || p.name || "缺失图片";
+        return `<div class="sam-mini miss" title="位置 ${idx + 1}：缺失占位（${escapeHtml(ref)}）">
+          <span class="num">${idx + 1}</span>
+          <span class="miss-txt">缺</span>
+        </div>`;
+      }
       return `<div class="sam-mini ${hi ? "hi" : ""}" title="位置 ${idx + 1}：${escapeHtml(p.name)}" data-short="${escapeHtml(shortName(p.name))}">
         <img src="${imgSrc(p)}" loading="lazy">
         <span class="num">${idx + 1}</span>
@@ -388,7 +434,7 @@ function renderSegApplyMainModal(){
 function applySegApplyMainModal(){
   const st = _samState;
   if (!st) return;
-  const activeRows = st.rows.filter(r => r.checked && state.photos[r.mainIdx]);
+  const activeRows = st.rows.filter(r => r.checked && isValidPhoto(state.photos[r.mainIdx]));
   const targetSegs = samTargetSegList();
   if (!activeRows.length || !targetSegs.length) return;
   if (getSamDuplicateTargets(st).size > 0) return;

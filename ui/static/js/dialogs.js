@@ -149,10 +149,10 @@ function confirmDeleteImages(names){
   const nameSet = new Set(names);
   const items = names.map(n => state.uploads.find(u => u.name === n)).filter(Boolean);
   const pathSet = new Set(items.map(u => u.path));
-  const usedMain = state.photos.filter(p => nameSet.has(p.name) || pathSet.has(p.path)).length;
+  const usedMain = state.photos.filter(p => isValidPhoto(p) && (nameSet.has(p.name) || pathSet.has(p.path))).length;
   let usedSeg = 0;
   Object.values(state.segmentPhotos || {}).forEach(arr => {
-    if ((arr || []).some(p => nameSet.has(p.name) || pathSet.has(p.path))) usedSeg++;
+    if ((arr || []).some(p => isValidPhoto(p) && (nameSet.has(p.name) || pathSet.has(p.path)))) usedSeg++;
   });
   let note = "删除后文件将从本地 uploads 目录永久移除，此操作不可恢复。";
   if (usedMain || usedSeg) {
