@@ -1,0 +1,27 @@
+{
+  "name": "示例：两段人物参考续写（每段不同参考图）",
+  "title": "示例作品标题",
+  "mode": "ref",
+  "frames": 73,
+  "merge": true,
+  "chain_continue": false,
+  "photos": [
+    "person_ref.jpg"
+  ],
+  "segments": [
+    {
+      "prompt": "subject_definitions:\n<Subject 1>: The person from <Picture 1>, keeping exact face, hairstyle, makeup and outfit.\n<Picture 2> is a pose reference only (P001 后仰坐・单膝立起, 斜侧视角): use it solely for body posture, limb placement and camera angle; do not copy its line-art style or mannequin appearance.\n\nsummary:\n[reference generation] A short studio clip of <Subject 1> holding the pose from <Picture 2> in front of a soft-lit backdrop.\n\nretention_analysis:\n<Subject 1> (throughout [Shot 1]): face, identity, hairstyle and outfit — fully_preserved from <Picture 1>.\nPose (throughout [Shot 1]): body posture and camera angle — referenced from <Picture 2>.\n\ndetailed_description:\n[Shot 1] Medium-full shot at 50mm framing, <Subject 1> sits leaning back with one knee raised as in <Picture 2>, slowly turns toward the camera with a gentle smile as the camera pushes in slowly. Quiet room ambience.\n\nnon_diegetic_music: N/A",
+      "photos": [
+        "person_ref.jpg",
+        "full_single_P001_diag"
+      ]
+    },
+    {
+      "prompt": "subject_definitions:\n<Subject 1>: The person from <Picture 1>, keeping exact face, hairstyle, makeup and outfit.\n<Picture 2> is a pose reference only (P002 站立・手叉腰, 正面视角): use it solely for body posture, limb placement and camera angle; do not copy its line-art style or mannequin appearance.\n\nsummary:\n[reference generation] A short studio clip of <Subject 1> holding the pose from <Picture 2> and smiling warmly at the camera.\n\nretention_analysis:\n<Subject 1> (throughout [Shot 1]): face, identity, hairstyle and outfit — fully_preserved from <Picture 1>.\nPose (throughout [Shot 1]): body posture and camera angle — referenced from <Picture 2>.\n\ndetailed_description:\n[Shot 1] Medium shot at 50mm framing, <Subject 1> stands with hands on hips as in <Picture 2>, lifts one hand to tuck a strand of hair behind the ear, and smiles warmly into the lens as the light glows softly. Quiet room ambience.\n\nnon_diegetic_music: N/A",
+      "photos": [
+        "person_ref.jpg",
+        "full_sexy_P002_front"
+      ]
+    }
+  ]
+}

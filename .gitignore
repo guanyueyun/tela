@@ -1,0 +1,21 @@
+# 大型二进制与模型文件（不纳入版本控制）
+/models/
+/bin/
+/cache/
+/output/
+/assets/
+/include/
+/lib/
+
+# 本地运行产生的用户数据
+/ui/uploads/
+/ui/uploads_meta.json
+/ui/jobs/
+/ui/prompts.json
+
+# 临时与缓存
+__pycache__/
+*.pyc
+.screenshots/
+\!OUT!
+*.log
