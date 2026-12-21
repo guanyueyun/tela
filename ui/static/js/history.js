@@ -325,6 +325,7 @@ async function importHistoryToEditor(kind, key, titleHint, btn){
     if (!data.has_prompt) { uiToast("该历史视频未找到保存的提示词记录，可点击「编辑提示词」手动补充。", "warn"); return; }
     const jsonStr = JSON.stringify(data.export_json || {}, null, 2);
     await importPromptText(jsonStr, safeExportBase(data) + ".json");
+    if (data.audio) $("#audio").value = data.audio;
     const st = $("#promptImportStatus");
     if (st) st.textContent = `✓ 已导入历史提示词「${data.title || titleHint || data.key}」` + (st.textContent ? `（${st.textContent}）` : "");
     const pEl = $("#prompt");

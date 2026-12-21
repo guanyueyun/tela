@@ -1,5 +1,8 @@
 /* Tela Studio · 页面初始化与事件绑定（最后加载） */
 async function init(){
+  initVoiceRef();
+  initPhotoPreview();
+  initAiPrompt();
   document.querySelectorAll("#modeSeg button").forEach(b => b.onclick = () => {
     if (b.dataset.mode === state.mode) return;
     setMode(b.dataset.mode, false);
@@ -203,10 +206,19 @@ async function init(){
       if ($("#poseModal").classList.contains("open")) { closePoseModal(); return; }
       if ($("#qPromptModal").classList.contains("open")) { closeQueuePromptModal(); return; }
       if ($("#histPromptModal").classList.contains("open")) { closeHistoryPromptModal(); return; }
+      if ($("#voicePickModal").classList.contains("open")) { closeVoicePickModal(); return; }
+      if ($("#photoPreviewModal").classList.contains("open")) { closePhotoPreview(); return; }
+      if ($("#aiConfigModal").classList.contains("open")) { closeAiConfigModal(); return; }
+      if ($("#aiPromptModal").classList.contains("open")) { closeAiPromptModal(); return; }
+      if ($("#voiceModal").classList.contains("open")) { closeVoiceModal(); return; }
       if ($("#photoModal").classList.contains("open")) { closePhotoModal(); return; }
       if (playerState.theater) { toggleTheater(false); return; }
       closePromptModal(); closeTemplateModal(); closeJsonModal();
       return;
+    }
+    if ($("#photoPreviewModal").classList.contains("open") && !$("#voicePickModal").classList.contains("open")) {
+      if (e.key === "ArrowLeft") { e.preventDefault(); stepPhotoPreview(-1); return; }
+      if (e.key === "ArrowRight") { e.preventDefault(); stepPhotoPreview(1); return; }
     }
     const tag = (document.activeElement && document.activeElement.tagName) || "";
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (document.activeElement && document.activeElement.isContentEditable)) return;

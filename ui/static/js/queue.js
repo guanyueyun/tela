@@ -254,7 +254,7 @@ function renderQEditPhotos(){
   if (!chosen.length) sel.innerHTML = '<div class="hintline">未选择图片</div>';
   else sel.innerHTML = chosen.map((p, i) => isMissingPhoto(p)
     ? `<div class="q-photo missing" title="缺失参考图：${escapeHtml(p.ref || p.name)}（位置 ${i + 1}，点下方图片自动补入）"><span class="num">${i + 1}</span><div class="miss-ico">缺失</div><div class="miss-nm">${escapeHtml(shortName(p.ref || p.name))}</div><button class="rm" data-rm="${i}" title="移除">✕</button></div>`
-    : `<div class="q-photo on" title="${escapeHtml(p.name)}"><img src="${imgSrc(p)}"><span class="num">${i + 1}</span><button class="rm" data-rm="${i}" title="移除">✕</button></div>`).join("");
+    : `<div class="q-photo on" title="${escapeHtml(p.name)}"><img src="${imgSrc(p)}"><span class="num">${i + 1}</span>${voiceBadgeHtml(p.name, true)}<button type="button" class="pv-btn" data-pv-kind="queue-sel" data-pv-path="${escapeHtml(p.path)}" title="预览大图">⤢</button><button class="rm" data-rm="${i}" title="移除">✕</button></div>`).join("");
   sel.querySelectorAll("[data-rm]").forEach(b => b.onclick = (e) => {
     e.stopPropagation();
     state.editingPhotos.splice(parseInt(b.dataset.rm, 10), 1);
@@ -264,7 +264,7 @@ function renderQEditPhotos(){
   if (!ups.length) pool.innerHTML = '<div class="hintline">没有已上传的图片，请先在主界面上传参考图</div>';
   else pool.innerHTML = ups.slice(0, 120).map(u => {
     const idx = chosen.findIndex(p => isValidPhoto(p) && p.path === u.path);
-    return `<div class="q-photo ${idx >= 0 ? "on" : ""}" data-path="${escapeHtml(u.path)}" title="${escapeHtml(u.name)} · ${escapeHtml(u.mtime || "")}"><img src="${imgSrc(u)}" loading="lazy">${idx >= 0 ? `<span class="num">${idx + 1}</span>` : ""}</div>`;
+    return `<div class="q-photo ${idx >= 0 ? "on" : ""}" data-path="${escapeHtml(u.path)}" title="${escapeHtml(u.name)} · ${escapeHtml(u.mtime || "")}"><img src="${imgSrc(u)}" loading="lazy">${idx >= 0 ? `<span class="num">${idx + 1}</span>` : ""}${voiceBadgeHtml(u.name, true)}<button type="button" class="pv-btn" data-pv-kind="queue-pool" data-pv-path="${escapeHtml(u.path)}" title="预览大图">⤢</button></div>`;
   }).join("");
   pool.querySelectorAll(".q-photo").forEach(el => el.onclick = () => {
     const path = el.dataset.path;

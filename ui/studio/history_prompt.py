@@ -12,6 +12,7 @@ from .utils import as_text, atomic_write_text
 from .titles import load_titles, set_single_title
 from .media import video_frame_count
 from .history import chain_generated_indices
+from .voice_refs import resolve_voice_ref
 
 
 def _infer_mode_from_prompts(prompts):
@@ -113,6 +114,19 @@ def get_history_prompt(kind, key):
     size = as_text(meta.get("size") or "").strip()
     seed = meta.get("seed")
     audio = as_text(meta.get("audio") or "").strip()
+    audio_refs = []
+    for item in (meta.get("audio_refs") if isinstance(meta.get("audio_refs"), list) else []):
+        if not isinstance(item, dict):
+            continue
+        raw_path = as_text(item.get("path") or "").strip()
+        name = as_text(item.get("name") or "").strip() or os.path.basename(raw_path)
+        voice = resolve_voice_ref(raw_path)
+        audio_refs.append({
+            "photo": as_text(item.get("photo") or "").strip(),
+            "path": str(voice) if voice else "",
+            "url": ("/voice-refs/" + voice.name) if voice else "",
+            "name": name,
+        })
     merge = manifest.get("merge") if "merge" in manifest else meta.get("merge")
     chain_continue = manifest.get("chain_continue") if "chain_continue" in manifest else meta.get("chain_continue")
     global_photos = [as_text(x).strip() for x in (meta.get("photos") or []) if as_text(x).strip()]
@@ -275,6 +289,7 @@ def get_history_prompt(kind, key):
         "size": size,
         "seed": seed,
         "audio": audio,
+        "audio_refs": audio_refs,
         "merge": merge,
         "chain_continue": chain_continue,
         "photos": global_photos,

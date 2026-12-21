@@ -9,6 +9,7 @@
     body     请求体 bytes（GET 请求为 b""）
 """
 from . import (
+    ai_api,
     assets,
     history_api,
     jobs_api,
@@ -18,6 +19,7 @@ from . import (
     static_files,
     system_api,
     uploads_api,
+    voice_api,
 )
 
 _MODULES = (
@@ -28,6 +30,8 @@ _MODULES = (
     history_api,
     prompts_api,
     uploads_api,
+    voice_api,
+    ai_api,
     poselib_api,
     system_api,
 )

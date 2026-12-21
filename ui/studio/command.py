@@ -4,6 +4,7 @@ from pathlib import Path
 
 from .config import EXTEND_SPAN, JOB_DIR, MAX_FRAMES, OUT_DIR, TELA, WINDOW_FRAMES, WINDOW_OVERLAP, WINDOW_THRESHOLD
 from .utils import as_text
+from .voice_refs import apply_voice_prompt, resolve_voice_bindings
 
 
 def build_cmd(req, job_id, prompt_text=None, out_file=None, extend_src=None, prompt_tag="", extend_span=None, frames_override=None, photos_override=None):
@@ -27,7 +28,9 @@ def build_cmd(req, job_id, prompt_text=None, out_file=None, extend_src=None, pro
             photos = [req["photo"]]
     photo = photos[0] if photos else ""
     prompt_file = JOB_DIR / f"{job_id}{prompt_tag}.txt"
-    prompt_file.write_text(as_text(req.get("prompt", "")) if prompt_text is None else as_text(prompt_text), encoding="utf-8")
+    bindings = resolve_voice_bindings(photos) if audio != "none" and mode == "ref" else []
+    base_prompt = as_text(req.get("prompt", "")) if prompt_text is None else as_text(prompt_text)
+    prompt_file.write_text(apply_voice_prompt(base_prompt, bindings), encoding="utf-8")
     if out_file is None:
         out_file = OUT_DIR / f"render_{job_id}.mp4"
     out_file = Path(out_file)
@@ -66,6 +69,8 @@ def build_cmd(req, job_id, prompt_text=None, out_file=None, extend_src=None, pro
             audio = req.get("audio", "generate")
 
     cmd += ["--audio", audio, "--size", size, "--frames", str(frames)]
+    for binding in bindings:
+        cmd += ["--ref", binding["path"]]
     if extend_src:
         cmd += ["--extend", f"{extend_src}:{EXTEND_SPAN if extend_span is None else extend_span}"]
     if frames > WINDOW_THRESHOLD:

@@ -38,7 +38,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not ctype:
             ext = path.suffix.lower().lstrip(".")
             ctype = {"mp4": "video/mp4", "png": "image/png", "jpg": "image/jpeg",
-                     "jpeg": "image/jpeg", "webp": "image/webp", "bmp": "image/bmp"}.get(ext, "application/octet-stream")
+                     "jpeg": "image/jpeg", "webp": "image/webp", "bmp": "image/bmp",
+                     "wav": "audio/wav", "mp3": "audio/mpeg", "m4a": "audio/mp4",
+                     "aac": "audio/aac", "flac": "audio/flac", "ogg": "audio/ogg"}.get(ext, "application/octet-stream")
             if ext in ("png", "jpg", "jpeg", "webp", "bmp"):
                 try:
                     with open(path, "rb") as hf:

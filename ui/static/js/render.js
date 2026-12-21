@@ -280,7 +280,7 @@ async function startRender(forceQueue){
     extend_source: state.extendSource || "",
     queue_only: !!forceQueue,
     title: $("#workTitle") ? $("#workTitle").value.trim() : "",
-    size: $("#size").value, seed: isNaN(seedRaw) ? 1489 : seedRaw, audio: $("#audio").value
+    size: $("#size").value, seed: isNaN(seedRaw) ? 1489 : seedRaw, audio: $("#audio").value,
   };
   const res = await fetch("/api/render", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(payload) });
   const data = await res.json();

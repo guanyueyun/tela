@@ -9,6 +9,9 @@
 <link rel="stylesheet" href="/static/css/polish.css">
 <link rel="stylesheet" href="/static/css/photos.css">
 <link rel="stylesheet" href="/static/css/dialogs.css">
+<link rel="stylesheet" href="/static/css/voice-ref.css">
+<link rel="stylesheet" href="/static/css/photo-preview.css">
+<link rel="stylesheet" href="/static/css/ai-prompt.css">
 </head>
 <body>
 <header>
@@ -44,7 +47,7 @@
       </div>
 
       <div>
-        <div class="label" style="align-items:center"><span style="white-space:nowrap">参考图片库 <span class="hintline" id="photoCount" style="margin-left:6px"></span></span><span class="lib-actions"><button class="mini-btn accent" style="margin:0;white-space:nowrap;display:none" id="btnPhotoAddToCat" title="向当前分类添加或上传图片">＋ 添图</button><button class="mini-btn" style="margin:0;white-space:nowrap" id="btnPoseLib">姿态库</button><button class="mini-btn" style="margin:0;white-space:nowrap" id="btnPhotoHide">隐藏图片</button><button class="mini-btn" style="margin:0;white-space:nowrap" id="btnPhotoManage">管理全部</button></span></div>
+        <div class="label" style="align-items:center"><span style="white-space:nowrap">参考图片库 <span class="hintline" id="photoCount" style="margin-left:6px"></span></span><span class="lib-actions"><button class="mini-btn accent" style="margin:0;white-space:nowrap;display:none" id="btnPhotoAddToCat" title="向当前分类添加或上传图片">＋ 添图</button><button class="mini-btn" style="margin:0;white-space:nowrap" id="btnPoseLib">姿态库</button><button class="mini-btn" style="margin:0;white-space:nowrap" id="btnVoiceLib" title="管理音色库（参考图可在图片上随时绑定音色）">音色管理</button><button class="mini-btn" style="margin:0;white-space:nowrap" id="btnPhotoHide">隐藏图片</button><button class="mini-btn" style="margin:0;white-space:nowrap" id="btnPhotoManage">管理全部</button></span></div>
         <div class="photo-cat-bar" id="photoCatBar" style="display:none"></div>
         <div class="photo-grid" id="photoGrid"><div class="photo-empty">还没有上传过图片</div></div>
       </div>
@@ -53,6 +56,7 @@
     <div class="card stack">
       <div class="card-head"><h3>提示词管理</h3><button class="link-btn" id="btnPromptExpand">⤢ 放大编辑</button></div>
       <div class="pm-row pm-import-row">
+        <button class="pm-btn save" id="btnPromptAi" title="根据描述用 AI 生成提示词">AI 生成</button>
         <button class="pm-btn" id="btnPromptImport">导入提示词</button>
         <button class="pm-btn" id="btnPromptTemplateView">查看模板</button>
         <button class="pm-btn" id="btnPromptJsonView">JSON示例</button>
@@ -673,6 +677,143 @@
   </div>
 </div>
 
+<!-- AI 生成提示词 -->
+<div class="modal-mask" id="aiPromptModal">
+  <div class="modal ai-modal">
+    <div class="modal-head">
+      <h4 class="ai-head-title"><span>AI 生成提示词</span><span class="ai-model-chip" id="aiModelHint"></span></h4>
+      <div class="ai-head-acts">
+        <button class="link-btn" id="btnAiConfig">模型配置</button>
+        <button class="link-btn" id="btnAiClose">关闭</button>
+      </div>
+    </div>
+
+    <div class="modal-body ai-modal-body">
+      <!-- 配置视图 -->
+      <div class="ai-view" id="aiConfigView">
+        <div class="ai-summary">
+          <label class="ai-sum-item"><span>段数</span><input type="number" id="aiSegCount" min="1" max="20" step="1" value="1"></label>
+          <div class="ai-sum-item"><span>时长</span><span class="ai-sum-val" id="aiDurHint"></span></div>
+          <div class="ai-sum-item"><span>模式</span><span class="ai-sum-val" id="aiModeHint"></span></div>
+          <div class="ai-sum-item"><span>参考图</span><span class="ai-sum-val" id="aiPhotoHint"></span></div>
+        </div>
+
+        <section class="ai-section">
+          <div class="ai-sec-head">
+            <div class="ai-sec-title"><span class="ai-step">1</span><span>整体描述</span><span class="ai-sec-sub">风格、光线、人物关系、氛围（可选）</span></div>
+            <button type="button" class="ai-ghost-btn" id="btnAiGenGlobal" title="根据分段描述/现有提示词与当前配置，让 AI 生成或优化整体描述">✦ AI 生成整体描述</button>
+          </div>
+          <textarea id="aiInstruction" class="ai-input" spellcheck="false" placeholder="例如：整体风格温柔写实，暖色傍晚光线，镜头缓慢推近；两个人在阳光咖啡馆对话…"></textarea>
+        </section>
+
+        <section class="ai-section ai-sec-grow">
+          <div class="ai-sec-head">
+            <div class="ai-sec-title"><span class="ai-step">2</span><span>分段配置</span><span class="ai-sec-sub">自动带入各段参考图、音色、时长与衔接方式</span></div>
+            <button type="button" class="ai-ghost-btn" id="btnAiGenDescs" title="根据整体描述和当前分段配置，让 AI 生成各段描述">✦ AI 生成全部分段描述</button>
+          </div>
+          <div id="aiSegList" class="ai-seg-list"></div>
+        </section>
+      </div>
+
+      <!-- 结果视图 -->
+      <div class="ai-view" id="aiResultView" hidden>
+        <div class="ai-result-bar">
+          <div class="ai-result-title"><span class="ai-step">3</span><span id="aiResultLabel">生成结果</span></div>
+          <span class="ai-result-hint">可直接编辑后再应用</span>
+        </div>
+        <textarea id="aiResult" class="ai-output" spellcheck="false" placeholder="生成结果将显示在这里…"></textarea>
+      </div>
+    </div>
+
+    <div class="ai-modal-foot">
+      <span class="ai-foot-status" id="aiStatus"></span>
+      <div class="ai-foot-acts" id="aiConfigActs">
+        <button type="button" class="btn gray small" id="btnAiViewResult" hidden>查看生成结果</button>
+        <button type="button" class="btn gray small" id="btnAiCancel">取消</button>
+        <button type="button" class="btn primary small" id="btnAiGenerate">按配置生成提示词</button>
+      </div>
+      <div class="ai-foot-acts" id="aiResultActs" hidden>
+        <button type="button" class="btn gray small" id="btnAiBack">返回修改</button>
+        <button type="button" class="btn gray small" id="btnAiCopy">复制结果</button>
+        <button type="button" class="btn gray small" id="btnAiRegenerate">重新生成</button>
+        <button type="button" class="btn primary small" id="btnAiApply">应用到提示词</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- AI 模型配置 -->
+<div class="modal-mask top-z" id="aiConfigModal">
+  <div class="modal" style="width:min(560px,96vw)">
+    <div class="modal-head"><h4>AI 模型配置</h4><button class="link-btn" id="btnAiCfgClose">关闭</button></div>
+    <div class="modal-body">
+      <div class="hintline" style="margin-bottom:10px">配置保存在本地 <code>ui/ai_config.json</code>（不会提交到仓库）；若设置了环境变量 TELA_AI_*，环境变量优先。</div>
+      <div class="label"><span>接口地址</span></div>
+      <input type="text" id="aiCfgBaseUrl" class="ai-cfg-input" spellcheck="false" placeholder="https://api.initapi.ai/v1">
+      <div class="label" style="margin-top:10px"><span>API Key</span></div>
+      <input type="password" id="aiCfgKey" class="ai-cfg-input" autocomplete="off" spellcheck="false" placeholder="留空表示不修改已保存的 Key">
+      <div class="hintline" id="aiCfgKeyHint" style="margin-top:4px"></div>
+      <div class="label" style="margin-top:10px"><span>模型名称</span></div>
+      <input type="text" id="aiCfgModel" class="ai-cfg-input" spellcheck="false" placeholder="deepseek-v4.1-flash-abliterated">
+      <div class="mgr-toolbar" style="margin:14px 0 0">
+        <button type="button" class="btn primary small" id="btnAiCfgSave">保存配置</button>
+        <button type="button" class="btn gray small" id="btnAiCfgCancel">取消</button>
+        <span class="hintline" id="aiCfgStatus"></span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 音色管理 -->
+<div class="modal-mask" id="voiceModal">
+  <div class="modal" style="width:min(720px,96vw)">
+    <div class="modal-head"><h4>音色管理 <span class="hintline" id="voiceCount"></span></h4><button class="link-btn" id="btnVoiceModalClose">关闭</button></div>
+    <div class="modal-body">
+      <div class="hintline" style="margin-bottom:10px">上传参考音频作为音色库；在任意参考图片上点击「音色 / ♪」即可绑定或更换。生成时用到已绑定音色的参考图会自动使用该音色，未绑定的图片使用 AI 自动音色。</div>
+      <div class="mgr-toolbar" style="margin-bottom:10px">
+        <button type="button" class="btn primary small" id="btnVoiceUpload">上传音色音频</button>
+        <input type="file" id="voiceUploadInput" accept=".wav,.mp3,.m4a,.aac,.flac,.ogg,audio/*" multiple style="display:none">
+        <span class="hintline" id="voiceStatus"></span>
+      </div>
+      <div id="voiceList" class="voice-list"></div>
+    </div>
+  </div>
+</div>
+
+<!-- 参考图预览 -->
+<div class="modal-mask top-z" id="photoPreviewModal">
+  <div class="modal pv-modal">
+    <div class="modal-head">
+      <h4><span id="pvTitle">参考图预览</span><span class="pv-counter" id="pvCounter"></span></h4>
+      <button class="link-btn" id="btnPvClose">关闭</button>
+    </div>
+    <div class="modal-body pv-body">
+      <div class="pv-stage" id="pvStage">
+        <img id="pvImg" alt="参考图预览" title="点击放大 / 还原">
+        <button type="button" class="pv-nav prev" id="btnPvPrev" title="上一张（←）">‹</button>
+        <button type="button" class="pv-nav next" id="btnPvNext" title="下一张（→）">›</button>
+      </div>
+      <div class="pv-info" id="pvInfo"></div>
+    </div>
+  </div>
+</div>
+
+<!-- 图片音色选择 -->
+<div class="modal-mask top-z" id="voicePickModal">
+  <div class="modal" style="width:min(680px,96vw)">
+    <div class="modal-head"><h4>选择音色</h4><button class="link-btn" id="btnVoicePickClose">关闭</button></div>
+    <div class="modal-body">
+      <div class="hintline" id="voicePickTarget" style="margin-bottom:10px"></div>
+      <div class="mgr-toolbar" style="margin-bottom:10px">
+        <button type="button" class="btn primary small" id="btnVoicePickUpload">上传新音色并绑定</button>
+        <input type="file" id="voicePickInput" accept=".wav,.mp3,.m4a,.aac,.flac,.ogg,audio/*" style="display:none">
+        <button type="button" class="btn gray small" id="btnVoicePickUnbind">不绑定（AI 自动音色）</button>
+      </div>
+      <div id="voicePickList" class="voice-list"></div>
+    </div>
+  </div>
+</div>
+
 <div class="ui-toast-stack" id="uiToastStack" aria-live="polite"></div>
 
 <script src="/static/js/core.js"></script>
@@ -686,6 +827,9 @@
 <script src="/static/js/import.js"></script>
 <script src="/static/js/player.js"></script>
 <script src="/static/js/queue.js"></script>
+<script src="/static/js/voice-ref.js"></script>
+<script src="/static/js/photo-preview.js"></script>
+<script src="/static/js/ai-prompt.js"></script>
 <script src="/static/js/render.js"></script>
 <script src="/static/js/history.js"></script>
 <script src="/static/js/main.js"></script>

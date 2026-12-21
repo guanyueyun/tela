@@ -119,7 +119,9 @@ function renderSelected(){
     drop.innerHTML = `<div class="hint" id="dropHint">点击或拖拽上传照片（可多选）<br><b>支持 JPG / PNG / WEBP · 最多 8 张</b></div>`;
   } else {
     drop.innerHTML = `<div class="drop-list">` + state.photos.map((p, i) => {
-      const mvHtml = n > 1 ? `<div class="mv"><button type="button" data-act="mv" data-d="-1" data-i="${i}" title="前移" ${i === 0 ? "disabled" : ""}>‹</button><button type="button" data-act="mv" data-d="1" data-i="${i}" title="后移" ${i === n - 1 ? "disabled" : ""}>›</button></div>` : "";
+      const moveBtns = n > 1 ? `<button type="button" data-act="mv" data-d="-1" data-i="${i}" title="前移" ${i === 0 ? "disabled" : ""}>‹</button><button type="button" data-act="mv" data-d="1" data-i="${i}" title="后移" ${i === n - 1 ? "disabled" : ""}>›</button>` : "";
+      const pvBtn = isMissingPhoto(p) ? "" : `<button type="button" data-pv-kind="main" data-pv-path="${escapeHtml(p.path)}" title="预览大图">⤢</button>`;
+      const mvHtml = `<div class="mv">${moveBtns}${pvBtn}</div>`;
       if (isMissingPhoto(p)) {
         const ref = p.ref || p.name || "缺失图片";
         return `<div class="drop-thumb missing" title="缺失参考图：${escapeHtml(ref)}（保留位置 <Picture ${i + 1}>，点击补选图片）" data-short="${escapeHtml(shortName(ref))}">
@@ -136,8 +138,10 @@ function renderSelected(){
       return `<div class="drop-thumb" title="${escapeHtml(p.name)}（点击替换该位置）" data-short="${escapeHtml(shortName(p.name))}">
         <img src="${imgSrc(p)}">
         <span class="num">${i + 1}</span>
+        ${voiceMarkHtml(p.name)}
         ${mvHtml}
         <div class="acts">
+          ${voiceActHtml(p.name, "音色")}
           <button type="button" data-act="replace" data-i="${i}" title="替换为其他图片">替换</button>
           <button type="button" class="danger" data-act="rm" data-i="${i}" title="移除这张参考图">删除</button>
         </div>
@@ -249,6 +253,8 @@ function renderReplaceGrid(){
     const isCur = isValidPhoto(cur) && cur.path === u.path;
     return `<div class="mgr-item replace-item ${isCur ? "cur" : ""}" data-path="${escapeHtml(u.path)}" title="${escapeHtml(u.name)}${cats.length ? " · " + escapeHtml(cats.join(" / ")) : ""}">
       <img src="${imgSrc(u)}" loading="lazy" data-pick="${escapeHtml(u.path)}">
+      <button type="button" class="pv-btn" data-pv-kind="replace" data-pv-path="${escapeHtml(u.path)}" title="预览大图">⤢</button>
+      ${voiceBadgeHtml(u.name)}
       <div class="info"><div class="nm">${escapeHtml(u.name)}</div><div class="mgr-cats">${cats.length ? cats.map(c => `<span class="cat-tag">${escapeHtml(c)}</span>`).join("") : `<span class="cat-tag none">未分类</span>`}</div></div>
     </div>`;
   }).join("");
@@ -382,7 +388,10 @@ function renderPhotoGrid(){
       <img src="${imgSrc(u)}" loading="lazy">
       ${idx >= 0 ? `<span class="num">${idx + 1}</span>` : ""}
       ${catTag}
+      ${voiceMarkHtml(u.name)}
       <div class="pacts">
+        <button type="button" data-pv-kind="grid" data-pv-path="${escapeHtml(u.path)}" title="预览大图">预览</button>
+        ${voiceActHtml(u.name, "音色")}
         <button type="button" data-pact="cat" title="设置分类">分类</button>
         <button type="button" class="danger" data-pact="del" title="从图库删除此图片">删除</button>
       </div>

@@ -10,6 +10,9 @@
 # 本地运行产生的用户数据
 /ui/uploads/
 /ui/uploads_meta.json
+/ui/voice_refs/
+/ui/voice_library.json
+/ui/ai_config.json
 /ui/jobs/
 /ui/prompts.json
 /ui/trash.json

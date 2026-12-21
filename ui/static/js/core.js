@@ -4,7 +4,7 @@ const state = {
   mode:"ref", photos:[], frames:73, chainSegs:1, merge:true, chainContinue:false, photosHidden:(function(){ try { return localStorage.getItem("tela_photos_hidden_v4") === "1"; } catch(e) { return false; } })(), running:false, pollTimer:null,
   history:[], historyData:{history:[], chains:[]}, histTab:"all",
   uploads:[], uploadCategories:[], pinnedCategories:[], photoCatsExpanded:false, photoCatFilter:"", mgrCatFilter:"", replaceCatFilter:"", segCatFilter:"", mgrReplaceName:"", replaceTarget:null, catTarget:null, catChecked:new Set(), catTriState:null, catEditState:null, catAddImg:null, uploadVer:0, prompts:[], selectedPromptId:"", lastJobStatus:"", pollErrCount:0, pollNextTries:0,
-  sources:[], extendSource:"",
+  sources:[], extendSource:"", voices:[], voiceBindings:{}, voiceTarget:"",
   queue:[], trash:[], editingTarget:null, editingPhotos:[], lastJobId:"", lastOutsKey:"",
   mgrSelected:new Set(), mgrKeyword:"",
   poseHidden:(function(){ try { return localStorage.getItem("tela_pose_hidden_v1") === "1"; } catch(e){ return false; } })(),

@@ -2,7 +2,7 @@
 """页面与静态文件（HTML / 模板 / 输出视频 / 分段 / 上传图片 / 前端资源）。"""
 import os
 
-from ..config import OUT_DIR, SEG_DIR, UI_DIR, UPLOAD_DIR
+from ..config import OUT_DIR, SEG_DIR, UI_DIR, UPLOAD_DIR, VOICE_DIR
 
 
 def handle_get_index(handler, path, parsed, qs, body):
@@ -53,6 +53,15 @@ def handle_get_upload_file(handler, path, parsed, qs, body):
     handler.send_file(UPLOAD_DIR / name)
 
 
+def handle_get_voice_ref_file(handler, path, parsed, qs, body):
+    """GET /voice-refs/"""
+    name = path[len("/voice-refs/"):]
+    if "/" in name or "\\" in name or ".." in name:
+        handler.send_error(400)
+        return
+    handler.send_file(VOICE_DIR / name)
+
+
 GET_ROUTES = {
     "/": handle_get_index,
     "/index.html": handle_get_index,
@@ -64,4 +73,5 @@ GET_PREFIX_ROUTES = [
     ("/files/", handle_get_output_file),
     ("/segments/", handle_get_segment_file),
     ("/uploads/", handle_get_upload_file),
+    ("/voice-refs/", handle_get_voice_ref_file),
 ]

@@ -9,6 +9,7 @@ BASE = Path(__file__).resolve().parent.parent.parent
 UI_DIR = BASE / "ui"
 OUT_DIR = BASE / "output"
 UPLOAD_DIR = UI_DIR / "uploads"
+VOICE_DIR = UI_DIR / "voice_refs"
 JOB_DIR = UI_DIR / "jobs"
 TELA = BASE / "bin" / "tela.exe"
 FFMPEG = BASE / "bin" / "ffmpeg.exe"
@@ -42,5 +43,5 @@ GPU_CSV_HEADER = [
 ]
 
 
-for d in (OUT_DIR, UPLOAD_DIR, JOB_DIR, GPU_LOG_DIR):
+for d in (OUT_DIR, UPLOAD_DIR, VOICE_DIR, JOB_DIR, GPU_LOG_DIR):
     d.mkdir(parents=True, exist_ok=True)

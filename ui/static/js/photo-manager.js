@@ -135,15 +135,19 @@ function renderMgrGrid(){
   } else {
     box.innerHTML = list.map(u => {
       const cats = uploadCatsOf(u);
+      const voice = voiceBound(u.name);
       return `<div class="mgr-item ${state.mgrSelected.has(u.name) ? "sel" : ""} ${isSelected(u.path) ? "cur" : ""}" data-name="${escapeHtml(u.name)}">
         <input type="checkbox" class="chk" ${state.mgrSelected.has(u.name) ? "checked" : ""} data-chk="${escapeHtml(u.name)}">
+        <button type="button" class="pv-btn" data-pv-kind="mgr" data-pv-path="${escapeHtml(u.path)}" title="预览大图">⤢</button>
         <img src="${imgSrc(u)}" loading="lazy" data-pick="${escapeHtml(u.path)}" data-url="${u.url}" data-pname="${escapeHtml(u.name)}" title="点击加入/移出参考图">
         <div class="info">
           <div class="nm" title="${escapeHtml(u.name)}">${escapeHtml(u.name)}</div>
           <div>${u.mtime} · ${u.size_kb} KB</div>
           <div class="mgr-cats">${cats.length ? cats.map(c => `<span class="cat-tag">${escapeHtml(c)}</span>`).join("") : `<span class="cat-tag none">未分类</span>`}</div>
+          <div class="mgr-voice ${voice ? "on" : ""}" title="${voice ? "已绑定音色：" + escapeHtml(voice.title) : "未绑定音色，点击下方「音色」选择"}">♪ ${voice ? escapeHtml(voice.title) : "未绑定音色"}</div>
         </div>
         <div class="mgr-acts">
+          <button type="button" class="${voice ? "voice-on" : ""}" data-voice-bind="${escapeHtml(u.name)}" title="${voice ? "已绑定：" + escapeHtml(voice.title) + "（点击更换）" : "绑定音色"}">音色</button>
           <button type="button" data-act="cat" title="设置分类">分类</button>
           <button type="button" data-act="replace" title="用新图片替换此文件（文件名不变）">替换</button>
           <button type="button" data-act="del" class="danger" title="删除此图片">删除</button>

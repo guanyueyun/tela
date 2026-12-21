@@ -12,6 +12,7 @@ from .. import state
 from ..config import UPLOAD_DIR
 from ..utils import as_text
 from ..uploads import UPLOADS_META_LOCK, list_uploads, load_uploads_meta, save_uploads_meta, upload_item
+from ..voice_refs import unbind_images
 
 
 def handle_get_uploads(handler, path, parsed, qs, body):
@@ -85,6 +86,7 @@ def handle_post_uploads_delete(handler, path, parsed, qs, body):
             for name in deleted:
                 meta["assign"].pop(name, None)
             save_uploads_meta(meta)
+        unbind_images(deleted)
     umeta = load_uploads_meta()
     handler.send_json({"ok": True, "deleted": deleted, "uploads": list_uploads(), "categories": umeta["categories"], "pinned": umeta["pinned"]})
 

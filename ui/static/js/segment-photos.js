@@ -105,7 +105,7 @@ function renderSegPhotoPool(){
       ? (realIdx >= 0 ? `<span class="num">${realIdx + 1}</span>` : `<span class="num" style="background:var(--err)" title="超出上限不会生效">超</span>`)
       : "";
     const mainTag = (useMain && mainIdx >= 0) ? `<span class="mtag">主${mainIdx + 1}</span>` : "";
-    return `<div class="q-photo ${ownIdx >= 0 ? "on" : ""}" data-path="${escapeHtml(u.path)}" title="${escapeHtml(u.name)}"><img src="${imgSrc(u)}" loading="lazy">${numBadge}${mainTag}</div>`;
+    return `<div class="q-photo ${ownIdx >= 0 ? "on" : ""}" data-path="${escapeHtml(u.path)}" title="${escapeHtml(u.name)}"><img src="${imgSrc(u)}" loading="lazy">${numBadge}${mainTag}${voiceBadgeHtml(u.name, true)}<button type="button" class="pv-btn" data-pv-kind="seg" data-pv-path="${escapeHtml(u.path)}" title="预览大图">⤢</button></div>`;
   }).join("");
   box.querySelectorAll(".q-photo").forEach(el => el.onclick = () => {
     const path = el.dataset.path;

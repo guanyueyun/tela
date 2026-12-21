@@ -12,6 +12,7 @@ from .config import JOB_DIR, OUT_DIR, SEG_DIR
 from .utils import as_text, atomic_write_text
 from .titles import load_titles
 from .media import video_frame_count
+from .voice_refs import snapshot_audio_refs
 
 
 def seg_url(job_id, fname):
@@ -31,6 +32,7 @@ def save_job_meta(job):
             seg_photos.append([os.path.basename(as_text(p).strip()) for p in seg if as_text(p).strip()])
         else:
             seg_photos.append([])
+    audio_refs = snapshot_audio_refs(raw_photos) if (req.get("mode", "ref") == "ref" and req.get("audio", "generate") != "none") else []
     meta = {
         "id": job.id,
         "title": job.title,
@@ -39,6 +41,7 @@ def save_job_meta(job):
         "size": as_text(req.get("size") or "0.92mp").strip(),
         "seed": req.get("seed", 1489),
         "audio": req.get("audio", "generate"),
+        "audio_refs": audio_refs,
         "chain": job.seg_total,
         "merge": bool(job.merge),
         "chain_continue": bool(job.chain_continue),
