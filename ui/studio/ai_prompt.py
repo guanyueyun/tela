@@ -7,6 +7,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from .config import UI_DIR
 from .logging_setup import get_logger
@@ -41,6 +42,9 @@ MAX_INSTRUCTION_CHARS = 4000
 MAX_EXISTING_CHARS = 8000
 MAX_SEGMENTS = 20
 MAX_FRAMES = 651
+# 段数超过该值时改为逐段并发生成：单次生成 5+ 段输出过长，容易被上游网关在约 120 秒断开连接
+AI_PARALLEL_THRESHOLD = 4
+AI_PARALLEL_WORKERS = 2
 
 
 def load_ai_config():
@@ -154,7 +158,7 @@ def _strip_leading_segment_marker(text):
     return re.sub(r"^[ \t]*(?:-{3,}|={3,})[ \t]*第[ \t]*\d+[ \t]*段[ \t]*(?:-{3,}|={3,})[ \t]*\n+", "", text).strip()
 
 
-def build_user_message(global_instruction, mode, frames, segs, target, chain_continue, ref_context=""):
+def build_user_message(global_instruction, mode, frames, segs, target, chain_continue, ref_context="", focus_target=None):
     lines = []
     if global_instruction:
         lines += ["用户整体要求 / 全局描述：", global_instruction, ""]
@@ -170,6 +174,10 @@ def build_user_message(global_instruction, mode, frames, segs, target, chain_con
     ]
     for s in segs:
         i = s["index"]
+        if focus_target is not None and i != focus_target:
+            brief = " ".join((s["instruction"] or "").split())[:120]
+            lines.append(f"【第 {i} 段概览】{brief or '未填写'}（仅用于把握前后衔接与风格一致，不要输出本段）")
+            continue
         lines.append(f"【第 {i} 段】")
         if mode == "ref":
             if s["photos"]:
@@ -417,6 +425,25 @@ def _chat_completion(cfg, system, user, max_tokens=4096):
     return text, (finish_reason == "length")
 
 
+def _generate_prompt_for_segment(cfg, mode, frames, segs, global_instruction, chain_continue,
+                                 style_preset, ref_text, target):
+    """逐段生成：只请求目标分段的完整提示词，避免大批量单次输出过长触发网关超时。"""
+    t0 = time.time()
+    system = build_system_prompt(mode, frames, len(segs), target, chain_continue, style_preset=style_preset)
+    user = build_user_message(
+        global_instruction, mode, frames, segs, target, chain_continue,
+        ref_context=ref_text, focus_target=target,
+    )
+    log.info("AI 逐段生成开始: 第 %d/%d 段 system_chars=%d user_chars=%d",
+             target, len(segs), len(system), len(user))
+    text, truncated = _chat_completion(cfg, system, user, 4096)
+    text = strip_voice_prompt(text)
+    text = _strip_leading_segment_marker(text)
+    log.info("AI 逐段生成完成: 第 %d/%d 段 耗时=%.2fs chars=%d truncated=%s",
+             target, len(segs), time.time() - t0, len(text), truncated)
+    return target, text, truncated
+
+
 def generate_ai_prompt(data):
     t0 = time.time()
     try:
@@ -446,19 +473,56 @@ def generate_ai_prompt(data):
                 use_docs=True,
                 use_few_shot=True,
             )
-        system = build_system_prompt(mode, frames, len(segs), target, chain_continue, style_preset=style_preset)
-        user = build_user_message(
-            global_instruction, mode, frames, segs, target, chain_continue, ref_context=ref_info["text"]
-        )
-        max_toks = min(16384, max(4096, len(segs) * 1400)) if (target == "all" and len(segs) > 1) else 4096
-        log.info("AI 提示词上下文就绪: system_chars=%d user_chars=%d max_tokens=%d ref_sources=%d ref_chars=%d",
-                 len(system), len(user), max_toks, len(ref_info["sources"]), ref_info["chars"])
-        text, truncated = _chat_completion(cfg, system, user, max_toks)
-        text = strip_voice_prompt(text)
-        if target == "all":
-            text = normalize_ai_output(text, len(segs))
+        if target == "all" and len(segs) > AI_PARALLEL_THRESHOLD:
+            log.info("AI 段数较多（%d 段 > %d），改为逐段并发生成（并发 %d），避免单次长响应被上游断开",
+                     len(segs), AI_PARALLEL_THRESHOLD, AI_PARALLEL_WORKERS)
+            results = {}
+            errors = []
+            truncated = False
+            with ThreadPoolExecutor(max_workers=AI_PARALLEL_WORKERS, thread_name_prefix="ai-seg") as pool:
+                future_map = {
+                    pool.submit(
+                        _generate_prompt_for_segment,
+                        cfg, mode, frames, segs, global_instruction, chain_continue,
+                        style_preset, ref_info["text"], s["index"],
+                    ): s["index"]
+                    for s in segs
+                }
+                for fut in as_completed(future_map):
+                    idx = future_map[fut]
+                    try:
+                        k, body, seg_trunc = fut.result()
+                        results[k] = body
+                        if seg_trunc:
+                            truncated = True
+                            log.warning("AI 第 %d 段输出达到长度上限，可能已被截断", k)
+                    except Exception as e:
+                        errors.append((idx, e))
+                        log.error("AI 第 %d 段生成失败: %s", idx, e, exc_info=True)
+            if errors:
+                detail = "；".join(f"第 {i} 段（{e}）" for i, e in sorted(errors, key=lambda x: x[0]))
+                raise RuntimeError(f"AI 逐段生成部分失败：{detail}")
+            parts = []
+            for s in segs:
+                k = s["index"]
+                if k not in results:
+                    raise RuntimeError(f"AI 第 {k} 段未返回结果")
+                parts.append(f"--- 第{k}段 ---\n{results[k]}")
+            text = "\n\n".join(parts)
         else:
-            text = _strip_leading_segment_marker(text)
+            system = build_system_prompt(mode, frames, len(segs), target, chain_continue, style_preset=style_preset)
+            user = build_user_message(
+                global_instruction, mode, frames, segs, target, chain_continue, ref_context=ref_info["text"]
+            )
+            max_toks = min(16384, max(4096, len(segs) * 1400)) if (target == "all" and len(segs) > 1) else 4096
+            log.info("AI 提示词上下文就绪: system_chars=%d user_chars=%d max_tokens=%d ref_sources=%d ref_chars=%d",
+                     len(system), len(user), max_toks, len(ref_info["sources"]), ref_info["chars"])
+            text, truncated = _chat_completion(cfg, system, user, max_toks)
+            text = strip_voice_prompt(text)
+            if target == "all":
+                text = normalize_ai_output(text, len(segs))
+            else:
+                text = _strip_leading_segment_marker(text)
         warnings = validate_h3_output(text, mode, frames, segs, target, truncated=truncated)
     except Exception as e:
         log.error("AI 生成提示词失败: 耗时=%.2fs model=%s mode=%s segs=%d target=%s error=%s",
