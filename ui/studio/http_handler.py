@@ -9,11 +9,26 @@ from pathlib import Path
 from . import routes
 
 
+MAX_BODY_BYTES = 128 * 1024 * 1024
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def log_message(self, fmt, *args):
         pass
+
+    def read_json_dict(self, body):
+        try:
+            text = body.decode("utf-8") if body else "{}"
+            data = json.loads(text or "{}")
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            self.send_json({"error": "请求体不是有效的 UTF-8 JSON"}, 400)
+            return None
+        if not isinstance(data, dict):
+            self.send_json({"error": "请求体 JSON 必须为对象"}, 400)
+            return None
+        return data
 
     def send_json(self, obj, code=200):
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
@@ -55,8 +70,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         ctype = "image/bmp"
                 except OSError:
                     pass
-        start, end = 0, size - 1
         rng = self.headers.get("Range")
+        if size == 0:
+            if rng:
+                self.send_response(416)
+                self.send_header("Content-Range", "bytes */0")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", "0")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return
+        start, end = 0, size - 1
         partial = False
         if rng and rng.startswith("bytes="):
             m = re.match(r"bytes=(\d*)-(\d*)", rng)
@@ -66,9 +95,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     start = int(a)
                     if b:
                         end = min(int(b), size - 1)
+                    partial = True
                 elif b:
                     start = max(0, size - int(b))
-                partial = True
+                    partial = True
         if start > end or start >= size:
             self.send_response(416)
             self.send_header("Content-Range", f"bytes */{size}")
@@ -103,7 +133,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         try:
             fn = routes.find_get(path)
             if fn is None:
-                self.send_error(404)
+                if path.startswith("/api/"):
+                    self.send_json({"error": "接口不存在"}, 404)
+                else:
+                    self.send_error(404)
                 return
             fn(self, path, parsed, urllib.parse.parse_qs(parsed.query), b"")
         except Exception as e:
@@ -113,12 +146,26 @@ class Handler(http.server.BaseHTTPRequestHandler):
         parsed = urllib.parse.urlparse(self.path)
         path = urllib.parse.unquote(parsed.path)
         qs = urllib.parse.parse_qs(parsed.query)
-        length = int(self.headers.get("Content-Length", "0") or 0)
+        raw_len = self.headers.get("Content-Length", "0") or "0"
+        try:
+            length = int(raw_len)
+        except ValueError:
+            self.send_json({"error": "无效的 Content-Length"}, 400)
+            return
+        if length < 0:
+            self.send_json({"error": "无效的 Content-Length"}, 400)
+            return
+        if length > MAX_BODY_BYTES:
+            self.send_json({"error": f"请求体过大（上限 {MAX_BODY_BYTES // (1024 * 1024)} MB）"}, 413)
+            return
         body = self.rfile.read(length) if length else b""
         try:
             fn = routes.find_post(path)
             if fn is None:
-                self.send_error(404)
+                if path.startswith("/api/"):
+                    self.send_json({"error": "接口不存在"}, 404)
+                else:
+                    self.send_error(404)
                 return
             fn(self, path, parsed, qs, body)
         except Exception as e:

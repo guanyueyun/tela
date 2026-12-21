@@ -55,6 +55,7 @@ function applyDefaultPromptForMode(){
 }
 
 function setMode(mode, keepPrompt){
+  const prevMode = state.mode;
   state.mode = mode;
   document.querySelectorAll("#modeSeg button").forEach(b => b.classList.toggle("on", b.dataset.mode === mode));
   $("#modeHint").textContent = MODE_HINTS[mode];
@@ -63,9 +64,14 @@ function setMode(mode, keepPrompt){
   renderSelected(); renderPhotoGrid();
   if (currentChainSegs() > 1) renderChainPrompts();
   const sizeSel = $("#size");
-  if (mode === "t2v") sizeSel.value = "1280x704";
-  else if (sizeSel.value === "1280x704" || sizeSel.value === "0.92mp") sizeSel.value = "0.92mp";
-  if (!keepPrompt) applyDefaultPromptForMode();
+  if (mode === "t2v") {
+    if (sizeSel.value === "0.92mp") sizeSel.value = "1280x704";
+  } else if (prevMode === "t2v" && sizeSel.value === "1280x704") {
+    sizeSel.value = "0.92mp";
+  }
+  const ta = $("#prompt");
+  const userEdited = ta && ta.dataset.auto === "0" && ta.value.trim().length > 0;
+  if (!keepPrompt && !userEdited) applyDefaultPromptForMode();
   else renderPromptSelect();
 }
 
@@ -75,16 +81,21 @@ async function savePrompt(asNew){
   if (!name) { uiToast("请填写提示词名称", "warn"); $("#promptName").focus(); return; }
   if (!text) { uiToast("提示词内容为空", "warn"); return; }
   const id = (!asNew && state.selectedPromptId) ? state.selectedPromptId : "";
-  const res = await fetch("/api/prompts/save", {
-    method:"POST", headers:{"Content-Type":"application/json"},
-    body: JSON.stringify({ id, name, mode: state.mode, text })
-  });
-  const data = await res.json();
-  if (data.error) { uiToast(data.error, "error"); return; }
-  state.prompts = data.prompts || [];
-  const match = state.prompts.find(p => p.name === name && (p.mode || "ref") === state.mode && p.text === text);
-  state.selectedPromptId = match ? match.id : "";
-  renderPromptSelect();
+  try {
+    const res = await fetch("/api/prompts/save", {
+      method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({ id, name, mode: state.mode, text })
+    });
+    const data = await res.json();
+    if (data.error) { uiToast(data.error, "error"); return; }
+    state.prompts = data.prompts || [];
+    const match = state.prompts.find(p => p.name === name && (p.mode || "ref") === state.mode && p.text === text);
+    state.selectedPromptId = match ? match.id : "";
+    renderPromptSelect();
+    uiToast(asNew ? `已另存为「${name}」` : `提示词「${name}」已保存`, "ok");
+  } catch(e) {
+    uiToast("保存提示词失败：" + e, "error");
+  }
 }
 
 async function deletePrompt(){
@@ -97,12 +108,18 @@ async function deletePrompt(){
     danger: true,
     okText: "确认删除",
   }))) return;
-  const res = await fetch("/api/prompts/delete", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({ id: state.selectedPromptId }) });
-  const data = await res.json();
-  state.prompts = data.prompts || [];
-  state.selectedPromptId = "";
-  renderPromptSelect();
-  $("#promptName").value = "";
+  try {
+    const res = await fetch("/api/prompts/delete", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({ id: state.selectedPromptId }) });
+    const data = await res.json();
+    if (data.error) { uiToast(data.error, "error"); return; }
+    state.prompts = data.prompts || [];
+    state.selectedPromptId = "";
+    renderPromptSelect();
+    $("#promptName").value = "";
+    uiToast("已删除提示词", "ok");
+  } catch(e) {
+    uiToast("删除提示词失败：" + e, "error");
+  }
 }
 
 /* ---------- 查看导入模板 ---------- */

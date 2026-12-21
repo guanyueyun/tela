@@ -6,12 +6,25 @@ import time
 import urllib.parse
 from pathlib import Path
 
-from .config import BASE, EXTEND_SPAN, JOB_DIR, MAX_FRAMES, OUT_DIR, SEG_DIR
-from .utils import as_text, build_env
+from .config import BASE, EXTEND_SPAN, JOB_DIR, MAX_FRAMES, NO_WINDOW, OUT_DIR, SEG_DIR
+from .utils import as_text, build_env, is_within_dir
 from .titles import set_single_title
 from .command import build_cmd
 from .media import locked_span, merge_segments, trim_video_frames, valid_span_ceil, video_frame_count
 from .history import save_job_meta, seg_url, write_manifest
+
+
+def _kill_proc(proc):
+    if proc is None:
+        return
+    try:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                           capture_output=True, timeout=15, creationflags=NO_WINDOW)
+        else:
+            proc.kill()
+    except Exception:
+        pass
 
 
 def _run_tela(job, cmd):
@@ -24,13 +37,19 @@ def _run_tela(job, cmd):
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         creationflags=creationflags,
     )
-    job.proc = proc
+    if not job.set_proc(proc):
+        _kill_proc(proc)
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            pass
+        return -1
     try:
         for raw in iter(proc.stdout.readline, b""):
             job.add_log(raw.decode("utf-8", errors="replace"))
         return proc.wait()
     finally:
-        job.proc = None
+        job.clear_proc()
 
 
 def execute_job(job):
@@ -40,8 +59,7 @@ def execute_job(job):
     raw_src = as_text(req.get("extend_source") or "").strip()
     if raw_src:
         p = Path(raw_src).resolve()
-        root = OUT_DIR.resolve()
-        if p.suffix.lower() == ".mp4" and p.is_file() and str(p).startswith(str(root) + os.sep):
+        if p.suffix.lower() == ".mp4" and p.is_file() and is_within_dir(p, OUT_DIR):
             ext_path = p
         else:
             job.status = "error"
@@ -75,8 +93,9 @@ def execute_job(job):
     job.out = str(out_file)
     job.out_name = out_name
     save_job_meta(job)
-    if not job.cancelled:
-        job.status = "running"
+    job.mark_running()
+    seg_dir = None
+    seg_files = []
     try:
         if total == 1:
             lock, target = 0, None
@@ -152,6 +171,13 @@ def execute_job(job):
                 else:
                     break
             start_i = len(seg_files) + 1
+            for stale_k in range(start_i, total + 1):
+                stale_fp = seg_dir / f"seg_{stale_k:02d}.mp4"
+                if stale_fp.is_file():
+                    try:
+                        stale_fp.unlink()
+                    except OSError:
+                        pass
             if seg_files and job.chain_continue:
                 prev = seg_files[-1]
             if seg_files:
@@ -183,7 +209,12 @@ def execute_job(job):
             if i - 1 < len(seg_photos_raw) and isinstance(seg_photos_raw[i - 1], list):
                 seg_photo_paths = [as_text(p).strip() for p in seg_photos_raw[i - 1] if as_text(p).strip()]
             seg_out = seg_dir / f"seg_{i:02d}.mp4"
-            span, tail_clip, run_out = 0, None, seg_out
+            seg_tmp = seg_dir / f"seg_{i:02d}.tmp.mp4"
+            try:
+                seg_tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+            span, tail_clip, run_out = 0, None, seg_tmp
             if prev:
                 work_dir.mkdir(parents=True, exist_ok=True)
                 span = EXTEND_SPAN
@@ -232,25 +263,44 @@ def execute_job(job):
                 except OSError:
                     pass
             if job.cancelled or job.status == "cancelled":
+                try:
+                    run_out.unlink(missing_ok=True)
+                    seg_tmp.unlink(missing_ok=True)
+                except OSError:
+                    pass
                 break
-            if code != 0 or not run_out.exists():
+            if code != 0 or not run_out.exists() or run_out.stat().st_size == 0:
+                try:
+                    run_out.unlink(missing_ok=True)
+                    seg_tmp.unlink(missing_ok=True)
+                except OSError:
+                    pass
                 job.status = "error"
                 job.phase = f"第 {i}/{total} 段失败"
                 job.error = job.error or f"tela 退出码 {code}"
                 break
             if span:
-                ok, msg = trim_video_frames(run_out, seg_out, span, span + job.frames, job=job)
+                ok, msg = trim_video_frames(run_out, seg_tmp, span, span + job.frames, job=job)
                 try:
-                    run_out.unlink()
+                    run_out.unlink(missing_ok=True)
                 except OSError:
                     pass
                 if job.cancelled or job.status == "cancelled":
+                    try:
+                        seg_tmp.unlink(missing_ok=True)
+                    except OSError:
+                        pass
                     break
-                if not ok or not seg_out.exists():
+                if not ok or not seg_tmp.exists() or seg_tmp.stat().st_size == 0:
+                    try:
+                        seg_tmp.unlink(missing_ok=True)
+                    except OSError:
+                        pass
                     job.status = "error"
                     job.phase = f"第 {i}/{total} 段失败"
                     job.error = "裁掉重复前缀失败：" + (msg or "ffmpeg 出错")
                     break
+            os.replace(seg_tmp, seg_out)
             seg_files.append(seg_out)
             prev = seg_out if job.chain_continue else None
             job.outputs.append({
@@ -298,15 +348,25 @@ def execute_job(job):
 
         job.phase = f"顺序拼接 {total} 段视频…"
         job.percent = 99.0
-        job.proc = None
+        job.clear_proc()
         job.add_log(f"===== 直接顺序拼接 {total} 段（无重叠、无转场） =====")
-        ok, msg = merge_segments(seg_files, out_file, job=job)
+        merge_tmp = out_file.with_name(out_file.stem + ".tmp.mp4")
+        try:
+            merge_tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        ok, msg = merge_segments(seg_files, merge_tmp, job=job)
         job.ended = time.time()
         if job.cancelled or job.status == "cancelled":
+            try:
+                merge_tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
             job.status = "cancelled"
             write_manifest(job, seg_dir, "cancelled", seg_files)
             job.phase = "已取消"
-        elif ok and out_file.exists():
+        elif ok and merge_tmp.exists() and merge_tmp.stat().st_size > 0:
+            os.replace(merge_tmp, out_file)
             job.status = "done"
             job.percent = 100.0
             job.phase = "完成"
@@ -317,6 +377,10 @@ def execute_job(job):
             }] + seg_outputs
             write_manifest(job, seg_dir, "done", seg_files)
         else:
+            try:
+                merge_tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
             write_manifest(job, seg_dir, "error", seg_files)
             job.status = "error"
             job.phase = "拼接失败"
@@ -326,3 +390,8 @@ def execute_job(job):
         job.error = str(e)
         job.ended = time.time()
         job.phase = "失败"
+        if total > 1 and seg_dir is not None and seg_dir.is_dir():
+            try:
+                write_manifest(job, seg_dir, "error", seg_files)
+            except Exception:
+                pass

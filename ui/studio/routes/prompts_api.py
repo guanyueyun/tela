@@ -14,8 +14,10 @@ def handle_get_prompts(handler, path, parsed, qs, body):
 
 def handle_post_import_json(handler, path, parsed, qs, body):
     """POST /api/import/json"""
-    data = json.loads(body.decode("utf-8") or "{}")
-    obj = data.get("json") if isinstance(data, dict) and "json" in data else data
+    data = handler.read_json_dict(body)
+    if data is None:
+        return
+    obj = data.get("json") if "json" in data else data
     plan, errs = normalize_import_json(obj)
     if plan is None:
         handler.send_json({"error": "；".join(errs)}, 400)
@@ -25,7 +27,9 @@ def handle_post_import_json(handler, path, parsed, qs, body):
 
 def handle_post_prompts_save(handler, path, parsed, qs, body):
     """POST /api/prompts/save"""
-    data = json.loads(body.decode("utf-8") or "{}")
+    data = handler.read_json_dict(body)
+    if data is None:
+        return
     name = (data.get("name") or "").strip()
     text = data.get("text") or ""
     mode = data.get("mode") or "ref"
@@ -54,7 +58,9 @@ def handle_post_prompts_save(handler, path, parsed, qs, body):
 
 def handle_post_prompts_delete(handler, path, parsed, qs, body):
     """POST /api/prompts/delete"""
-    data = json.loads(body.decode("utf-8") or "{}")
+    data = handler.read_json_dict(body)
+    if data is None:
+        return
     pid = data.get("id") or ""
     with PROMPTS_LOCK:
         items = [it for it in load_prompts() if it.get("id") != pid]

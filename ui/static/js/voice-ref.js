@@ -52,12 +52,21 @@ async function loadVoiceLibrary(){
   } catch(e) {}
 }
 
+function _pauseModalAudios(modal){
+  if (!modal) return;
+  modal.querySelectorAll("audio").forEach(a => { try { a.pause(); } catch(e) {} });
+}
+
 /* ---------- 音色管理弹框 ---------- */
 function openVoiceModal(){
   renderVoiceManagerList();
   $("#voiceModal").classList.add("open");
 }
-function closeVoiceModal(){ $("#voiceModal").classList.remove("open"); }
+function closeVoiceModal(){
+  const modal = $("#voiceModal");
+  _pauseModalAudios(modal);
+  if (modal) modal.classList.remove("open");
+}
 
 function renderVoiceManagerList(){
   const list = $("#voiceList"), cnt = $("#voiceCount");
@@ -145,7 +154,9 @@ function openVoicePickModal(imageName){
 }
 function closeVoicePickModal(){
   state.voiceTarget = "";
-  $("#voicePickModal").classList.remove("open");
+  const modal = $("#voicePickModal");
+  _pauseModalAudios(modal);
+  if (modal) modal.classList.remove("open");
 }
 function renderVoicePickList(){
   const target = state.voiceTarget;
@@ -171,13 +182,16 @@ function renderVoicePickList(){
   list.querySelectorAll("[data-voice-pick]").forEach(btn => btn.onclick = () => pickVoiceForTarget(btn.dataset.voicePick));
 }
 
+let _voiceBinding = false;
 async function pickVoiceForTarget(voiceName){
+  if (_voiceBinding) return;
   const target = state.voiceTarget;
   if (!target) return;
   if (voiceName) {
     const cur = voiceBound(target);
     if (cur && cur.name === voiceName) { closeVoicePickModal(); return; }
   }
+  _voiceBinding = true;
   try {
     const res = await fetch("/api/voices/bind", {
       method: "POST", headers: { "Content-Type": "application/json" },
@@ -190,6 +204,7 @@ async function pickVoiceForTarget(voiceName){
     uiToast(v ? `已绑定音色：${v.title}` : "已解除绑定，将使用 AI 自动音色", "ok");
     closeVoicePickModal();
   } catch(e) { uiToast("绑定失败：" + e, "error"); }
+  finally { _voiceBinding = false; }
 }
 
 async function uploadVoiceForTarget(files){

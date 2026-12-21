@@ -25,6 +25,8 @@ def resolve_photo_ref(ref):
         p = Path(ref)
         if p.is_file() and p.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp", ".bmp"):
             try:
+                if p.stat().st_size > 30 * 1024 * 1024:
+                    return None
                 rp = p.resolve()
                 if rp.parent == UPLOAD_DIR.resolve():
                     return upload_item(rp)

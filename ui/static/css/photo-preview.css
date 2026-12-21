@@ -26,3 +26,6 @@
 .mgr-item.cur .pv-btn{top:28px}
 .q-photo .pv-btn{right:2px;bottom:2px;width:18px;height:18px;line-height:18px;font-size:10px}
 @media (hover:none){.pv-btn{opacity:1}}
+body.photos-hidden #photoPreviewModal #pvImg{opacity:0;pointer-events:none}
+body.photos-hidden #photoPreviewModal .pv-stage{background:#0b0f17 repeating-linear-gradient(135deg,rgba(255,255,255,.025) 0 8px,transparent 8px 16px);cursor:default}
+body.photos-hidden #photoPreviewModal .pv-stage::after{content:"已开启「隐藏图片」隐私模式";position:absolute;color:var(--muted);font-size:13px;padding:8px 16px;border-radius:999px;border:1px solid var(--line2);background:rgba(12,16,25,.85);pointer-events:none}

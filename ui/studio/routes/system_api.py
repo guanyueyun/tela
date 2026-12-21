@@ -6,7 +6,7 @@ import subprocess
 from pathlib import Path
 
 from ..config import OUT_DIR
-from ..utils import as_text
+from ..utils import as_text, is_within_dir
 
 
 def handle_post_openfolder(handler, path, parsed, qs, body):
@@ -18,14 +18,16 @@ def handle_post_openfolder(handler, path, parsed, qs, body):
 
 def handle_post_openpath(handler, path, parsed, qs, body):
     """POST /api/openpath"""
-    data = json.loads(body.decode("utf-8") or "{}")
+    data = handler.read_json_dict(body)
+    if data is None:
+        return
     raw = as_text(data.get("path")).strip()
     if not raw:
         handler.send_json({"error": "缺少路径参数"}, 400)
         return
     root = OUT_DIR.resolve()
     target = Path(raw).resolve()
-    if not (str(target) == str(root) or str(target).startswith(str(root) + os.sep)):
+    if not (target == root or is_within_dir(target, root)):
         handler.send_json({"error": "路径不在输出目录内"}, 400)
         return
     if not target.exists():

@@ -102,7 +102,7 @@ def write_manifest(job, seg_dir, status, seg_files):
         "segments": [{"index": i, "name": f.name} for i, f in enumerate(seg_files, 1)],
     }
     try:
-        (Path(seg_dir) / "manifest.json").write_text(json.dumps(m, ensure_ascii=False, indent=2), encoding="utf-8")
+        atomic_write_text(Path(seg_dir) / "manifest.json", json.dumps(m, ensure_ascii=False, indent=2))
     except Exception:
         pass
 
@@ -138,11 +138,18 @@ def list_history():
         if d is not None:
             chain_finals.add(f"render_{d.name}.mp4")
     titles = load_titles()
-    items = []
-    for p in sorted(OUT_DIR.glob("*.mp4"), key=lambda x: x.stat().st_mtime, reverse=True):
+    files = []
+    for p in OUT_DIR.glob("*.mp4"):
         if p.name in chain_finals:
             continue
-        st = p.stat()
+        try:
+            st = p.stat()
+        except OSError:
+            continue
+        files.append((st.st_mtime, p, st))
+    files.sort(key=lambda x: x[0], reverse=True)
+    items = []
+    for _, p, st in files[:60]:
         items.append({
             "name": p.name,
             "title": titles.get(p.name, ""),
@@ -152,13 +159,14 @@ def list_history():
             "ts": st.st_mtime,
             "kind": "single",
         })
-    return items[:60]
+    return items
 
 
 def list_chains():
     with state.CURRENT_LOCK:
         active_id = state.CURRENT.id if (state.CURRENT and state.CURRENT.status in ("starting", "running")) else ""
         queued_ids = {q.id for q in state.QUEUE}
+    titles = load_titles()
     items = []
     for m in _read_manifests():
         d = m["_dir"]
@@ -184,8 +192,12 @@ def list_chains():
             if not name or name in seen_names or not fp.is_file() or fp.stat().st_size <= 0:
                 continue
             seen_names.add(name)
+            try:
+                seg_idx = int(s.get("index", len(segs) + 1))
+            except (TypeError, ValueError):
+                seg_idx = len(segs) + 1
             segs.append({
-                "index": int(s.get("index", len(segs) + 1)),
+                "index": seg_idx,
                 "name": name,
                 "url": seg_url(d.name, name),
                 "path": str(fp),
@@ -214,7 +226,7 @@ def list_chains():
         ts = float(m.get("ts") or d.stat().st_mtime)
         chain_title = str(m.get("title") or "")
         if not chain_title and final:
-            chain_title = load_titles().get(final, "")
+            chain_title = titles.get(final, "")
         try:
             seg_planned = max(len(segs), int(m.get("seg_total") or len(segs)))
         except (TypeError, ValueError):
@@ -255,9 +267,16 @@ def list_sources():
         fin = m.get("final") or ""
         if fin and (OUT_DIR / fin).is_file() and m.get("title"):
             chain_titles[fin] = m["title"]
+    files = []
+    for p in OUT_DIR.glob("*.mp4"):
+        try:
+            st = p.stat()
+        except OSError:
+            continue
+        files.append((st.st_mtime, p, st))
+    files.sort(key=lambda x: x[0], reverse=True)
     items = []
-    for p in sorted(OUT_DIR.glob("*.mp4"), key=lambda x: x.stat().st_mtime, reverse=True):
-        st = p.stat()
+    for _, p, st in files:
         items.append({
             "name": p.name,
             "title": titles.get(p.name, "") or chain_titles.get(p.name, ""),

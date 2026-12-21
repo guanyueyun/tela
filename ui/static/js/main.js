@@ -193,11 +193,19 @@ async function init(){
   mgrDrop.ondragleave = () => mgrDrop.classList.remove("over");
   mgrDrop.ondrop = e => { e.preventDefault(); mgrDrop.classList.remove("over"); mgrUploadFiles(e.dataTransfer.files); };
   document.addEventListener("keydown", e => {
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && $("#promptModal").classList.contains("open")) {
+      e.preventDefault();
+      applyPromptModal();
+      return;
+    }
     if (e.key === "Escape") {
       if ($("#confirmModal").classList.contains("open")) { closeConfirmModal(false); return; }
+      if ($("#voicePickModal").classList.contains("open")) { closeVoicePickModal(); return; }
+      if ($("#photoPreviewModal").classList.contains("open")) { closePhotoPreview(); return; }
+      if ($("#aiConfigModal").classList.contains("open")) { closeAiConfigModal(); return; }
       if ($("#inputModal").classList.contains("open")) { closeInputModal(null); return; }
-      if ($("#catEditModal").classList.contains("open")) { closeCatEditModal(); return; }
       if ($("#catAddImgModal").classList.contains("open")) { closeCatAddImgModal(); return; }
+      if ($("#catEditModal").classList.contains("open")) { closeCatEditModal(); return; }
       if ($("#importWarnModal").classList.contains("open")) { closeImportWarnModal(); return; }
       if ($("#catModal").classList.contains("open")) { closeCatModal(); return; }
       if ($("#replaceModal").classList.contains("open")) { closeReplaceModal(); return; }
@@ -206,9 +214,6 @@ async function init(){
       if ($("#poseModal").classList.contains("open")) { closePoseModal(); return; }
       if ($("#qPromptModal").classList.contains("open")) { closeQueuePromptModal(); return; }
       if ($("#histPromptModal").classList.contains("open")) { closeHistoryPromptModal(); return; }
-      if ($("#voicePickModal").classList.contains("open")) { closeVoicePickModal(); return; }
-      if ($("#photoPreviewModal").classList.contains("open")) { closePhotoPreview(); return; }
-      if ($("#aiConfigModal").classList.contains("open")) { closeAiConfigModal(); return; }
       if ($("#aiPromptModal").classList.contains("open")) { closeAiPromptModal(); return; }
       if ($("#voiceModal").classList.contains("open")) { closeVoiceModal(); return; }
       if ($("#photoModal").classList.contains("open")) { closePhotoModal(); return; }
@@ -316,7 +321,7 @@ async function init(){
   $("#btnTemplateModalClose").onclick = closeTemplateModal;
   $("#btnTemplateModalClose2").onclick = closeTemplateModal;
   $("#btnTemplateCopy").onclick = copyTemplateText;
-  $("#btnTemplateDownload").onclick = () => { window.location.href = "/prompt_import_template.txt"; };
+  $("#btnTemplateDownload").onclick = () => { const a = document.createElement("a"); a.href = "/prompt_import_template.txt"; a.download = "提示词导入模板.txt"; document.body.appendChild(a); a.click(); a.remove(); };
   $("#templateModal").onclick = e => { if (e.target.id === "templateModal") closeTemplateModal(); };
 
   // 查看 JSON 模板示例与书写建议
@@ -324,7 +329,7 @@ async function init(){
   $("#btnJsonModalClose").onclick = closeJsonModal;
   $("#btnJsonModalClose2").onclick = closeJsonModal;
   $("#btnJsonCopy").onclick = copyJsonTemplate;
-  $("#btnJsonDownload").onclick = () => { window.location.href = "/prompt_import_template.json"; };
+  $("#btnJsonDownload").onclick = () => { const a = document.createElement("a"); a.href = "/prompt_import_template.json"; a.download = "提示词导入示例.json"; document.body.appendChild(a); a.click(); a.remove(); };
   $("#jsonModal").onclick = e => { if (e.target.id === "jsonModal") closeJsonModal(); };
 
   // 时长
@@ -405,13 +410,65 @@ async function init(){
   // 右侧输出标签页（生成队列 / 删除列表 / 运行日志 / 历史作品）
   document.querySelectorAll("#outTabs .out-tab").forEach(b => b.onclick = () => switchOutTab(b.dataset.panel));
 
-  // 历史作品分类
+  // 历史作品分类与搜索
   document.querySelectorAll("#histTabs .chip").forEach(c => c.onclick = () => {
     document.querySelectorAll("#histTabs .chip").forEach(x => x.classList.remove("on"));
     c.classList.add("on");
     state.histTab = c.dataset.tab;
     renderHistory();
   });
+  const histSearch = $("#histSearch"), histSearchClear = $("#btnHistSearchClear");
+  if (histSearch) {
+    histSearch.oninput = () => {
+      state.histQuery = histSearch.value.trim();
+      if (histSearchClear) histSearchClear.classList.toggle("show", !!state.histQuery);
+      renderHistory();
+    };
+  }
+  if (histSearchClear) {
+    histSearchClear.onclick = () => {
+      if (histSearch) { histSearch.value = ""; histSearch.focus(); }
+      state.histQuery = "";
+      histSearchClear.classList.remove("show");
+      renderHistory();
+    };
+  }
+
+  // 随机种子快捷掷骰子
+  const btnSeedRand = $("#btnSeedRandom");
+  if (btnSeedRand) {
+    btnSeedRand.onclick = () => {
+      const n = Math.floor(Math.random() * 999999) + 1;
+      $("#seed").value = String(n);
+      uiToast(`已切换随机种子：${n}`, "info");
+    };
+  }
+
+  // 提示词实时字数统计与一键复制
+  const updatePromptCharCount = () => {
+    const el = $("#promptCharCount"), ta = $("#prompt");
+    if (el && ta) el.textContent = `${ta.value.length} 字`;
+  };
+  const promptTa = $("#prompt");
+  if (promptTa) {
+    promptTa.addEventListener("input", updatePromptCharCount);
+    new MutationObserver(updatePromptCharCount).observe(promptTa, { attributes: true, attributeFilter: ["data-auto"] });
+    setInterval(updatePromptCharCount, 1200);
+    updatePromptCharCount();
+  }
+  const btnPromptCopy = $("#btnPromptCopyQuick");
+  if (btnPromptCopy) {
+    btnPromptCopy.onclick = async () => {
+      const txt = ($("#prompt").value || "").trim();
+      if (!txt) { uiToast("主提示词为空", "warn"); return; }
+      try {
+        await navigator.clipboard.writeText(txt);
+        uiToast("已复制主提示词", "ok");
+      } catch(e) {
+        uiToast("复制失败，请手动选中复制", "warn");
+      }
+    };
+  }
 
   // 图片上传/拖拽
   const drop = $("#drop"), fi = $("#fileInput");
@@ -425,9 +482,19 @@ async function init(){
   $("#btnRender").onclick = () => startRender(false);
   $("#btnEnqueue").onclick = () => startRender(true);
   $("#btnCancel").onclick = stopRender;
-  $("#btnFolder").onclick = () => fetch("/api/openfolder", { method:"POST" });
+  $("#btnFolder").onclick = async () => {
+    try {
+      const r = await fetch("/api/openfolder", { method:"POST" });
+      const d = await r.json().catch(() => ({}));
+      if (d.error) uiToast(d.error, "error");
+    } catch(e) { uiToast("无法打开输出文件夹：" + e, "error"); }
+  };
   $("#btnClearPreview").onclick = clearPreview;
-  $("#btnClearLog").onclick = () => { $("#log").textContent = "日志已清空"; };
+  $("#btnClearLog").onclick = () => {
+    const lines = (state.lastJobSnapshot && Array.isArray(state.lastJobSnapshot.log)) ? state.lastJobSnapshot.log.length : 0;
+    state.logClearOffset = lines;
+    $("#log").textContent = "日志已清空";
+  };
 
   // 工作室视频播放器交互
   (function bindStudioPlayer(){
@@ -559,7 +626,12 @@ async function init(){
     $("#badgeVer").innerHTML = `tela <b>v${escapeHtml(doc.version || "?")}</b> · ${(doc.checkpoints||[]).length} 个模型`;
     $("#badgeFfmpeg").innerHTML = doc.ffmpeg ? '<span class="dot"></span>ffmpeg 就绪' : '<span class="dot bad"></span>ffmpeg 缺失';
     applyUploadsPayload({ uploads: data.uploads || [], categories: data.upload_categories || [], pinned: data.upload_pinned });
-    if ((state.uploadCategories || []).includes("男主")) state.photoCatFilter = "男主";
+    try {
+      const savedCat = localStorage.getItem("tela_photo_cat_v1") || "";
+      if (savedCat && (savedCat === "__none__" || (state.uploadCategories || []).includes(savedCat))) {
+        state.photoCatFilter = savedCat;
+      }
+    } catch(e) {}
     state.prompts = data.prompts || [];
     state.sources = data.sources || [];
     state.queue = data.queue || [];

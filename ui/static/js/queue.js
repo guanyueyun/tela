@@ -23,17 +23,28 @@ function updateQueueStartBtn(){
   const show = !state.running && (state.queue || []).length > 0;
   btn.style.display = show ? "inline-flex" : "none";
 }
+let _queueBusy = false;
 async function startQueueNow(){
-  const data = await postQueue("/api/queue/start", {});
-  if (!data) return;
-  if (data.job) {
-    state.lastJobStatus = "";
-    state.running = true;
-    updateButtons();
-    renderJob(data.job);
-    switchOutTab("log");
+  if (_queueBusy) return;
+  _queueBusy = true;
+  const btn = $("#btnQueueStart");
+  if (btn) btn.disabled = true;
+  try {
+    const data = await postQueue("/api/queue/start", {});
+    if (!data) return;
+    if (data.job) {
+      state.lastJobStatus = "";
+      state.logClearOffset = 0;
+      state.running = true;
+      updateButtons();
+      renderJob(data.job);
+      switchOutTab("log");
+    }
+    pollJob();
+  } finally {
+    _queueBusy = false;
+    if (btn) btn.disabled = false;
   }
-  pollJob();
 }
 function renderQueueList(data){
   if (data && Array.isArray(data.queue)) state.queue = data.queue;
@@ -220,19 +231,25 @@ async function importQPromptText(raw, filename){
       if (mainList.length) {
         state.editingPhotos = mainList.map(clonePhotoSlot).filter(Boolean);
       }
-      state.editingSegPhotos = segs.map((_, idx) => {
-        const own = (segSlots[idx] && segSlots[idx].length) ? segSlots[idx] : [];
-        const arr = own.length ? own : (idx === 0 ? mainList : globalSlots);
-        return arr.map(it => isValidPhoto(it) ? it.path : clonePhotoSlot(it)).filter(Boolean);
-      });
+      if (segs.length > 1) {
+        state.editingSegPhotos = segs.map((_, idx) => {
+          const own = (segSlots[idx] && segSlots[idx].length) ? segSlots[idx] : [];
+          const arr = own.length ? own : (idx === 0 ? mainList : globalSlots);
+          return arr.map(it => isValidPhoto(it) ? it.path : clonePhotoSlot(it)).filter(Boolean);
+        });
+      } else if (mainList.length) {
+        if (!Array.isArray(state.editingSegPhotos)) state.editingSegPhotos = [];
+        state.editingSegPhotos[0] = mainList.map(it => isValidPhoto(it) ? it.path : clonePhotoSlot(it)).filter(Boolean);
+      }
       renderQEditPhotos();
       if (warnings.length || missing.length) showImportWarnings(warnings, missing, "#qImportWarnBox");
     } catch(e) { uiToast("解析参考图失败：" + e, "error"); if (status) status.textContent = ""; return; }
   }
-  segs = segs.filter(Boolean).slice(0, 20);
-  if (!segs.length) { uiToast("未识别到提示词内容，请参考「导入模板」的格式", "warn"); return; }
-  $("#qEditPrompt").value = segs[0];
-  const missTip = warnings.length ? ` · ⚠️ ${warnings.length} 张参考图未找到` : "";
+  if (!segs.some(Boolean)) { uiToast("未识别到提示词内容，请参考「导入模板」的格式", "warn"); return; }
+  segs = segs.slice(0, 20);
+  $("#qEditPrompt").value = segs[0] || "";
+  const missCount = warnings.length || missing.length;
+  const missTip = missCount ? ` · ⚠️ ${missCount} 张参考图未找到` : "";
   if (segs.length > 1) {
     renderQSegPromptFields(segs);
     if (status) status.textContent = `已导入 ${segs.length} 段提示词${missTip}，点「保存」生效`;

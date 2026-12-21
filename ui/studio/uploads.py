@@ -11,35 +11,36 @@ from .utils import as_text, atomic_write_text
 
 # ---------- 参考图片自定义分类（保存在 uploads_meta.json） ----------
 UPLOADS_META_FILE = UI_DIR / "uploads_meta.json"
-UPLOADS_META_LOCK = threading.Lock()
+UPLOADS_META_LOCK = threading.RLock()
 DEFAULT_UPLOAD_CATEGORIES = ["人物", "姿势", "场景"]
 
 
 def load_uploads_meta():
-    try:
-        data = json.loads(UPLOADS_META_FILE.read_text(encoding="utf-8"))
-        if not isinstance(data, dict):
+    with UPLOADS_META_LOCK:
+        try:
+            data = json.loads(UPLOADS_META_FILE.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                data = {}
+        except Exception:
             data = {}
-    except Exception:
-        data = {}
-    raw_cats = data.get("categories")
-    if not isinstance(raw_cats, list):
-        raw_cats = list(DEFAULT_UPLOAD_CATEGORIES)
-    cats = list(dict.fromkeys(as_text(c).strip()[:20] for c in raw_cats if as_text(c).strip()))[:50]
-    raw_pinned = data.get("pinned")
-    if isinstance(raw_pinned, list):
-        pinned = [x for x in dict.fromkeys(as_text(c).strip()[:20] for c in raw_pinned if as_text(c).strip()) if x in cats]
-    else:
-        pinned = [c for c in DEFAULT_UPLOAD_CATEGORIES if c in cats]
-    raw_assign = data.get("assign") if isinstance(data.get("assign"), dict) else {}
-    assign = {}
-    for k, v in raw_assign.items():
-        if not isinstance(v, list):
-            continue
-        vs = [x for x in dict.fromkeys(as_text(x).strip() for x in v if as_text(x).strip()) if x in cats]
-        if vs:
-            assign[as_text(k)] = vs
-    return {"categories": cats, "pinned": pinned, "assign": assign}
+        raw_cats = data.get("categories")
+        if not isinstance(raw_cats, list):
+            raw_cats = list(DEFAULT_UPLOAD_CATEGORIES)
+        cats = list(dict.fromkeys(as_text(c).strip()[:20] for c in raw_cats if as_text(c).strip()))[:50]
+        raw_pinned = data.get("pinned")
+        if isinstance(raw_pinned, list):
+            pinned = [x for x in dict.fromkeys(as_text(c).strip()[:20] for c in raw_pinned if as_text(c).strip()) if x in cats]
+        else:
+            pinned = [c for c in DEFAULT_UPLOAD_CATEGORIES if c in cats]
+        raw_assign = data.get("assign") if isinstance(data.get("assign"), dict) else {}
+        assign = {}
+        for k, v in raw_assign.items():
+            if not isinstance(v, list):
+                continue
+            vs = [x for x in dict.fromkeys(as_text(x).strip() for x in v if as_text(x).strip()) if x in cats]
+            if vs:
+                assign[as_text(k)] = vs
+        return {"categories": cats, "pinned": pinned, "assign": assign}
 
 
 def save_uploads_meta(meta):
@@ -52,19 +53,27 @@ def save_uploads_meta(meta):
 def list_uploads():
     meta = load_uploads_meta()
     assign = meta["assign"]
-    items = []
-    for p in sorted(UPLOAD_DIR.iterdir(), key=lambda x: x.stat().st_mtime, reverse=True)[:1000]:
-        if p.is_file():
+    entries = []
+    for p in UPLOAD_DIR.iterdir():
+        try:
+            if not p.is_file():
+                continue
             st = p.stat()
-            items.append({
-                "name": p.name,
-                "path": str(p),
-                "url": "/uploads/" + urllib.parse.quote(p.name),
-                "mtime": time.strftime("%Y-%m-%d %H:%M", time.localtime(st.st_mtime)),
-                "mtime_ms": int(st.st_mtime * 1000),
-                "size_kb": round(st.st_size / 1024, 1),
-                "cats": assign.get(p.name, []),
-            })
+        except OSError:
+            continue
+        entries.append((st.st_mtime, p, st))
+    entries.sort(key=lambda x: x[0], reverse=True)
+    items = []
+    for _, p, st in entries[:1000]:
+        items.append({
+            "name": p.name,
+            "path": str(p),
+            "url": "/uploads/" + urllib.parse.quote(p.name),
+            "mtime": time.strftime("%Y-%m-%d %H:%M", time.localtime(st.st_mtime)),
+            "mtime_ms": int(st.st_mtime * 1000),
+            "size_kb": round(st.st_size / 1024, 1),
+            "cats": assign.get(p.name, []),
+        })
     return items
 
 

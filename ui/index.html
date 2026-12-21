@@ -12,11 +12,12 @@
 <link rel="stylesheet" href="/static/css/voice-ref.css">
 <link rel="stylesheet" href="/static/css/photo-preview.css">
 <link rel="stylesheet" href="/static/css/ai-prompt.css">
+<link rel="stylesheet" href="/static/css/studio-theme.css">
 </head>
 <body>
 <header>
   <div class="logo">T</div>
-  <div class="brand">Tela Studio<small>本地视频生成工作台 · MiniMax-H3 · RTX 4060 8GB</small></div>
+  <div class="brand">Tela Studio<small>本地视频生成工作台 · MiniMax-H3</small></div>
   <div class="badges">
     <span class="badge" id="badgeGpu"><span class="dot"></span>GPU 检测中…</span>
     <span class="badge" id="badgeVer">tela</span>
@@ -54,7 +55,14 @@
     </div>
 
     <div class="card stack">
-      <div class="card-head"><h3>提示词管理</h3><button class="link-btn" id="btnPromptExpand">⤢ 放大编辑</button></div>
+      <div class="card-head">
+        <h3>提示词管理</h3>
+        <div class="card-head-tools">
+          <span class="char-pill" id="promptCharCount" title="当前主提示词字数">0 字</span>
+          <button type="button" class="link-btn" id="btnPromptCopyQuick" title="一键复制主提示词">复制</button>
+          <button type="button" class="link-btn" id="btnPromptExpand" title="在大窗口编辑提示词（Ctrl+Enter 应用）">⤢ 放大编辑</button>
+        </div>
+      </div>
       <div class="pm-row pm-import-row">
         <button class="pm-btn save" id="btnPromptAi" title="根据描述用 AI 生成提示词">AI 生成</button>
         <button class="pm-btn" id="btnPromptImport">导入提示词</button>
@@ -107,7 +115,10 @@
         </div>
         <div>
           <div class="label"><span>随机种子</span></div>
-          <input type="number" id="seed" value="1489" step="1">
+          <div class="seed-input-wrap">
+            <input type="number" id="seed" value="1489" step="1">
+            <button type="button" class="seed-rand-btn" id="btnSeedRandom" title="生成随机种子">🎲</button>
+          </div>
         </div>
       </div>
       <div>
@@ -212,6 +223,7 @@
             <div class="empty-icon">▶</div>
             <div class="empty-title">生成的视频会显示在这里</div>
             <div class="empty-sub">左侧选择模式与参考图，点击「开始生成」</div>
+            <div class="empty-keys"><span><kbd>Space</kbd>播放/暂停</span><span><kbd>←</kbd><kbd>→</kbd>逐帧微调</span><span><kbd>F</kbd>大屏模式</span></div>
           </div>
           <video id="player" playsinline preload="metadata" style="display:none"></video>
           <div class="player-top-tag" id="playerTopTag" style="display:none">
@@ -292,10 +304,16 @@
           <div class="log" id="log">等待任务…</div>
         </div>
         <div class="tab-panel on" data-panel="history">
-          <div class="chips" id="histTabs">
-            <button class="chip on" data-tab="all">全部</button>
-            <button class="chip" data-tab="single">普通生成</button>
-            <button class="chip" data-tab="chain">逐段续写</button>
+          <div class="hist-toolbar">
+            <div class="chips" id="histTabs">
+              <button class="chip on" data-tab="all">全部</button>
+              <button class="chip" data-tab="single">普通生成</button>
+              <button class="chip" data-tab="chain">逐段续写</button>
+            </div>
+            <div class="hist-search-wrap">
+              <input type="text" id="histSearch" placeholder="搜索作品标题或文件名…">
+              <button type="button" class="hist-search-clear" id="btnHistSearchClear" title="清空搜索">✕</button>
+            </div>
           </div>
           <div class="hist" id="hist"><div class="hintline">暂无生成记录</div></div>
         </div>
@@ -696,6 +714,21 @@
           <div class="ai-sum-item"><span>时长</span><span class="ai-sum-val" id="aiDurHint"></span></div>
           <div class="ai-sum-item"><span>模式</span><span class="ai-sum-val" id="aiModeHint"></span></div>
           <div class="ai-sum-item"><span>参考图</span><span class="ai-sum-val" id="aiPhotoHint"></span></div>
+          <label class="ai-sum-item">
+            <span>风格规范</span>
+            <select id="aiStylePreset" class="ai-sum-select">
+              <option value="standard">标准 H3 规范</option>
+              <option value="single_shot_pov">单镜头连续 / POV</option>
+              <option value="cinematic">电影感多镜头叙事</option>
+            </select>
+          </label>
+          <div class="ai-sum-item ai-sum-ref-wrap">
+            <label class="ai-sum-check" title="开启后调用 AI 生成描述/提示词时会按关键词检索本地参考库；关闭则不读取参考库">
+              <input type="checkbox" id="aiUseRefLib" checked>
+              <span>调用 AI 时读取参考库</span>
+            </label>
+            <button type="button" class="ai-ref-link" id="aiRefLibHint" title="点击打开模型配置修改参考库目录">未配置</button>
+          </div>
         </div>
 
         <section class="ai-section">
@@ -719,8 +752,9 @@
       <div class="ai-view" id="aiResultView" hidden>
         <div class="ai-result-bar">
           <div class="ai-result-title"><span class="ai-step">3</span><span id="aiResultLabel">生成结果</span></div>
-          <span class="ai-result-hint">可直接编辑后再应用</span>
+          <span class="ai-result-hint">可直接编辑后再应用或导出</span>
         </div>
+        <div id="aiValidationBox" class="ai-val-box" hidden></div>
         <textarea id="aiResult" class="ai-output" spellcheck="false" placeholder="生成结果将显示在这里…"></textarea>
       </div>
     </div>
@@ -735,6 +769,7 @@
       <div class="ai-foot-acts" id="aiResultActs" hidden>
         <button type="button" class="btn gray small" id="btnAiBack">返回修改</button>
         <button type="button" class="btn gray small" id="btnAiCopy">复制结果</button>
+        <button type="button" class="btn gray small" id="btnAiExportJson" title="按 7860 兼容格式导出 .json 文件">导出 JSON</button>
         <button type="button" class="btn gray small" id="btnAiRegenerate">重新生成</button>
         <button type="button" class="btn primary small" id="btnAiApply">应用到提示词</button>
       </div>
@@ -755,6 +790,9 @@
       <div class="hintline" id="aiCfgKeyHint" style="margin-top:4px"></div>
       <div class="label" style="margin-top:10px"><span>模型名称</span></div>
       <input type="text" id="aiCfgModel" class="ai-cfg-input" spellcheck="false" placeholder="deepseek-v4.1-flash-abliterated">
+      <div class="label" style="margin-top:10px"><span>本地参考库目录（可选，每行一个，支持绝对路径或相对项目根目录路径）</span></div>
+      <textarea id="aiCfgRefDirs" class="ai-cfg-input ai-cfg-textarea" rows="3" spellcheck="false" placeholder="例如：D:\code\AI\提示词\视频\nsfw 或 .\ref_prompts&#10;留空也能正常生成；支持 .md / .txt 词库与 7860 .json 范例"></textarea>
+      <div class="hintline" id="aiCfgRefHint" style="margin-top:4px"></div>
       <div class="mgr-toolbar" style="margin:14px 0 0">
         <button type="button" class="btn primary small" id="btnAiCfgSave">保存配置</button>
         <button type="button" class="btn gray small" id="btnAiCfgCancel">取消</button>

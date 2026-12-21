@@ -3,15 +3,32 @@
 import json
 import os
 import re
+import threading
 import time
 import urllib.error
 import urllib.request
 
 from .config import UI_DIR
-from .utils import as_text
+from .utils import as_text, atomic_write_text
+from .voice_refs import strip_voice_prompt
+from .ai_h3_rules import (
+    MODE_NAMES,
+    build_h3_system_prompt,
+    duration_text,
+    effective_seconds,
+    normalize_style_preset,
+    style_presets_info,
+    validate_h3_output,
+)
+from .ai_ref_library import (
+    inspect_ref_dirs,
+    normalize_ref_dirs,
+    retrieve_reference_context,
+)
 
 
 AI_CONFIG_FILE = UI_DIR / "ai_config.json"
+AI_CONFIG_LOCK = threading.Lock()
 DEFAULT_AI_BASE_URL = "https://api.initapi.ai/v1"
 DEFAULT_AI_MODEL = "deepseek-v4.1-flash-abliterated"
 AI_USER_AGENT = (
@@ -35,7 +52,9 @@ def load_ai_config():
     base_url = as_text(os.environ.get("TELA_AI_BASE_URL") or cfg.get("base_url") or DEFAULT_AI_BASE_URL).strip().rstrip("/")
     api_key = as_text(os.environ.get("TELA_AI_API_KEY") or cfg.get("api_key") or "").strip()
     model = as_text(os.environ.get("TELA_AI_MODEL") or cfg.get("model") or DEFAULT_AI_MODEL).strip()
-    return {"base_url": base_url, "api_key": api_key, "model": model}
+    env_refs = os.environ.get("TELA_AI_REF_DIRS")
+    ref_dirs = normalize_ref_dirs(env_refs if env_refs is not None else cfg.get("ref_dirs"))
+    return {"base_url": base_url, "api_key": api_key, "model": model, "ref_dirs": ref_dirs}
 
 
 def _mask_key(key):
@@ -48,132 +67,56 @@ def _mask_key(key):
 
 def ai_status():
     cfg = load_ai_config()
+    ref_status = inspect_ref_dirs(cfg["ref_dirs"])
     return {
         "configured": bool(cfg["api_key"]),
         "base_url": cfg["base_url"],
         "model": cfg["model"],
         "api_key_hint": _mask_key(cfg["api_key"]),
+        "ref_dirs": cfg["ref_dirs"],
+        "ref_status": ref_status,
+        "style_presets": style_presets_info(),
     }
+
+
+def _load_ai_config_file():
+    try:
+        data = json.loads(AI_CONFIG_FILE.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
 
 
 def save_ai_config(data):
     if not isinstance(data, dict):
         raise ValueError("请求格式不正确")
-    current = load_ai_config()
-    base_url = as_text(data.get("base_url") if "base_url" in data else current["base_url"]).strip().rstrip("/")
-    if not base_url:
-        base_url = DEFAULT_AI_BASE_URL
-    if not re.match(r"^https?://", base_url, re.I):
-        raise ValueError("接口地址需以 http:// 或 https:// 开头")
-    model = as_text(data.get("model") if "model" in data else current["model"]).strip()
-    if not model:
-        raise ValueError("模型名称不能为空")
-    api_key = as_text(data.get("api_key") or "").strip()
-    if not api_key:
-        api_key = current["api_key"]
-    if len(base_url) > 300 or len(model) > 120 or len(api_key) > 400:
-        raise ValueError("配置内容过长")
-    cfg = {"base_url": base_url, "api_key": api_key, "model": model}
-    AI_CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
-    AI_CONFIG_FILE.write_text(json.dumps(cfg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    with AI_CONFIG_LOCK:
+        stored = _load_ai_config_file()
+        base_url = as_text(data.get("base_url") if "base_url" in data else (stored.get("base_url") or DEFAULT_AI_BASE_URL)).strip().rstrip("/")
+        if not base_url:
+            base_url = DEFAULT_AI_BASE_URL
+        if not re.match(r"^https?://", base_url, re.I):
+            raise ValueError("接口地址需以 http:// 或 https:// 开头")
+        model = as_text(data.get("model") if "model" in data else (stored.get("model") or DEFAULT_AI_MODEL)).strip()
+        if not model:
+            raise ValueError("模型名称不能为空")
+        if data.get("clear_api_key"):
+            api_key = ""
+        else:
+            api_key = as_text(data.get("api_key") or "").strip()
+            if not api_key:
+                api_key = as_text(stored.get("api_key") or "").strip()
+        if len(base_url) > 300 or len(model) > 120 or len(api_key) > 400:
+            raise ValueError("配置内容过长")
+        ref_dirs = normalize_ref_dirs(data.get("ref_dirs")) if "ref_dirs" in data else normalize_ref_dirs(stored.get("ref_dirs"))
+        cfg = {"base_url": base_url, "api_key": api_key, "model": model, "ref_dirs": ref_dirs}
+        AI_CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_text(AI_CONFIG_FILE, json.dumps(cfg, ensure_ascii=False, indent=2) + "\n")
     return ai_status()
 
 
-MODE_NAMES = {
-    "ref": "Ref2VA 人物参考（多图参考生成）",
-    "i2v": "I2VA 首帧图生视频",
-    "t2v": "T2VA 文生视频",
-}
-
-
-def _duration_text(frames):
-    return f"{frames} frames ≈ {frames / 24.0:.1f} seconds (24fps)"
-
-
-def _multi_segment_rules(count, frames, chain_continue):
-    if count <= 1:
-        return ""
-    cont_rule = (
-        "- Segment 2+ must continue directly from the previous segment's ending state (pose, action, camera, mood, dialogue flow). Do not contradict earlier segments."
-        if chain_continue
-        else "- Segments are generated independently (no video continuation), but keep subject definitions, appearance, wardrobe, and overall style consistent across segments; each segment must still read as a coherent clip."
-    )
-    return f"""
-
-Multi-segment output:
-- Output exactly {count} segments, each separated by a standalone marker line:
---- 第1段 ---
---- 第2段 ---
-... up to --- 第{count}段 ---
-- Each segment lasts {_duration_text(frames)}.
-- Repeat the complete required sections in every segment; keep subject definitions, appearance, and style consistent across segments.
-{cont_rule}
-- Each segment has its own reference-photo / voice mapping in the user message; use only that segment's mapping when writing its prompt.
-"""
-
-
-def build_system_prompt(mode, frames, seg_count, target, chain_continue):
-    single_target = target != "all"
-    multi_rules = "" if single_target else _multi_segment_rules(seg_count, frames, chain_continue)
-    if single_target:
-        single_rule = (
-            f"\n- Output ONLY the prompt for the requested segment (segment {target} of {seg_count}). "
-            "Do not write segment marker lines and do not output other segments."
-        )
-    else:
-        single_rule = ""
-    if mode == "ref":
-        return f"""You are an expert MiniMax-H3 (Ref2VA full-reference) video prompt writer for Tela Studio.
-Write the prompt body in English. Keep dialogue and lyrics in their original language inside <d>...</d>, for example: <d>[Chinese] 你好</d>.
-
-Each segment MUST contain exactly these six sections in this order, with these exact headings:
-subject_definitions:
-<Subject N>: ...
-summary:
-...
-retention_analysis:
-<Subject 1> (appears in [Shot 1]): fully_preserved - ...
-detailed_description:
-[Shot 1] ...
-overall_soundscape:
-...
-non_diegetic_music:
-...
-
-Rules:
-1. Reference labels follow each segment's own resolved photo list given in the user message: the 1st photo listed for that segment is <Picture 1> / <Subject 1>, the 2nd is <Picture 2> / <Subject 2>, etc. Define exactly the subjects listed for that segment, each citing its <Picture N>. If a segment lists no photos, still use 1-2 generic <Subject N> labels with generic <Picture N> citations.
-2. Speaker IDs follow subject numbers: <Subject 1> uses (S1), <Subject 2> uses (S2), and so on. Every spoken line MUST be written as: <Subject N> (SN) says, <d>[Chinese] ...</d> (use the dialogue's original language tag). Make it unambiguous which subject speaks each line.
-3. Do NOT write <Audio N> definitions, [Tela Studio voice ...] blocks, or audio-reference retention lines; the application injects voice references automatically. Subjects marked in the user message as having a bound voice will get their timbre attached automatically — just use their matching (SN) speaker ID when they speak.
-4. detailed_description must be 350-500 English words, shot by shot in playback order, describing composition, subject appearance and position, actions, camera movement, lighting, sounds, and exact dialogue timing. Fit the dialogue length to the video duration.
-5. retention_analysis must have one line per <Subject N>, using markers such as fully_preserved, partially_preserved, attribute_transfer, or weak_reference.
-6. Respect every per-segment instruction and overall requirement. When a segment provides an existing prompt, treat it as the base to modify: keep its valid structure and details, and change only what the instruction or global requirement asks for.{single_rule}
-7. No markdown code fences and no explanations outside the prompt; output only the prompt text.{multi_rules}"""
-
-    label = MODE_NAMES.get(mode, mode)
-    if mode == "i2v":
-        first_line = (
-            "- I2VA: the FIRST line of each segment MUST be exactly: "
-            "For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced. "
-            "Then one blank line, then the three fields."
-        )
-    else:
-        first_line = "- T2VA: start directly with integrated_multimodal_description (no picture instruction line)."
-    return f"""You are an expert MiniMax-H3 video prompt writer for Tela Studio ({label}).
-Write the prompt body in English. Keep dialogue and lyrics in their original language inside <d>...</d>, for example: <d>[Chinese] 你好</d>.
-
-Each segment MUST contain exactly these three fields in this order:
-integrated_multimodal_description: [Shot 1] ...
-overall_soundscape: ...
-non_diegetic_music: ...
-
-Rules:
-1. {first_line}
-2. Give speakers stable IDs (S1), (S2), ... and write dialogue as <d>[Chinese] ...</d>; make clear who speaks each line.
-3. integrated_multimodal_description must be detailed (350-500 English words for generation), shot by shot with composition, subject appearance, actions, camera movement, lighting, diegetic sound, and dialogue timing. Fit dialogue length to the duration.
-4. overall_soundscape summarizes ambience and physical sounds; non_diegetic_music describes audience-only background music (write None. if none).
-5. Do NOT write <Audio N> labels or [Tela Studio voice ...] blocks.
-6. Respect every per-segment instruction and overall requirement. When a segment provides an existing prompt, treat it as the base to modify: keep its valid structure and details, and change only what the instruction or global requirement asks for.{single_rule}
-7. No markdown code fences and no explanations outside the prompt; output only the prompt text.{multi_rules}"""
+def build_system_prompt(mode, frames, seg_count, target, chain_continue, style_preset="standard"):
+    return build_h3_system_prompt(mode, frames, seg_count, target, chain_continue, style_preset=style_preset)
 
 
 SEG_MARKER_RE = re.compile(r"^[ \t]*(?:-{3,}|={3,})[ \t]*第[ \t]*(\d+)[ \t]*段[ \t]*(?:-{3,}|={3,})[ \t]*$", re.M)
@@ -189,7 +132,7 @@ def normalize_ai_output(text, segments):
     text = SEG_ALT_HEADING_RE.sub(lambda m: f"--- 第{m.group(1)}段 ---", text).strip()
     marks = list(SEG_MARKER_RE.finditer(text))
     if marks:
-        if marks[0].start() > 0:
+        if marks[0].start() > 0 and marks[0].group(1) != "1":
             text = "--- 第1段 ---\n" + text
         return text
     # 模型完全没写段标记时，按重复的段首字段拆分
@@ -207,7 +150,7 @@ def _strip_leading_segment_marker(text):
     return re.sub(r"^[ \t]*(?:-{3,}|={3,})[ \t]*第[ \t]*\d+[ \t]*段[ \t]*(?:-{3,}|={3,})[ \t]*\n+", "", text).strip()
 
 
-def build_user_message(global_instruction, mode, frames, segs, target, chain_continue):
+def build_user_message(global_instruction, mode, frames, segs, target, chain_continue, ref_context=""):
     lines = []
     if global_instruction:
         lines += ["用户整体要求 / 全局描述：", global_instruction, ""]
@@ -216,7 +159,7 @@ def build_user_message(global_instruction, mode, frames, segs, target, chain_con
     lines += [
         f"生成模式：{MODE_NAMES.get(mode, mode)}",
         f"总段数：{len(segs)}",
-        f"每段时长：{_duration_text(frames)}",
+        f"每段时长：{duration_text(frames)}",
         "续写方式：" + ("段间续写（第 2 段起接续上一段末尾画面）" if chain_continue and len(segs) > 1 else "每段独立生成"),
         "",
         "分段配置（每段的参考图与音色按该段实际生效的图片计算，请严格使用）：",
@@ -268,6 +211,8 @@ def build_user_message(global_instruction, mode, frames, segs, target, chain_con
             lines.append("该段提供了现有提示词：请在此基础上按要求修改（保留有效的字段结构、参考图/音色/台词等细节，只改动需要调整的部分；若本段要求为空，则按整体要求优化，不要无故重写）。")
         elif ts and not ts["instruction"] and not global_instruction:
             lines.append("请根据该段配置与前后段规划补全该段提示词。")
+    if ref_context:
+        lines += ["", "---", ref_context]
     return "\n".join(lines)
 
 
@@ -290,6 +235,7 @@ def _parse_segments(data):
     raw = data.get("segments")
     segs = []
     if isinstance(raw, list):
+        seen_idx = set()
         for pos, item in enumerate(raw[:MAX_SEGMENTS]):
             if not isinstance(item, dict):
                 continue
@@ -298,10 +244,13 @@ def _parse_segments(data):
             except (TypeError, ValueError):
                 idx = pos + 1
             idx = max(1, min(MAX_SEGMENTS, idx))
+            if idx in seen_idx:
+                continue
+            seen_idx.add(idx)
             segs.append({
                 "index": idx,
                 "instruction": as_text(item.get("instruction")).strip()[:MAX_INSTRUCTION_CHARS],
-                "existing": as_text(item.get("existing")).strip()[:MAX_EXISTING_CHARS],
+                "existing": strip_voice_prompt(as_text(item.get("existing")).strip())[:MAX_EXISTING_CHARS],
                 "photos": _normalize_photos(item.get("photos")),
                 "continue_from_prev": bool(item.get("continue_from_prev")),
             })
@@ -422,7 +371,9 @@ def _chat_completion(cfg, system, user, max_tokens=4096):
         raise RuntimeError(last_err or "AI 接口请求失败")
     try:
         obj = json.loads(raw)
-        content = obj["choices"][0]["message"]["content"]
+        choice = obj["choices"][0]
+        content = choice["message"]["content"]
+        finish_reason = as_text(choice.get("finish_reason") or "").strip().lower()
         if isinstance(content, list):
             content = "".join(part.get("text", "") for part in content if isinstance(part, dict))
     except Exception:
@@ -432,7 +383,7 @@ def _chat_completion(cfg, system, user, max_tokens=4096):
     text = re.sub(r"\n```\s*$", "", text).strip()
     if not text:
         raise RuntimeError("AI 返回内容为空，请重试")
-    return text
+    return text, (finish_reason == "length")
 
 
 def generate_ai_prompt(data):
@@ -441,14 +392,42 @@ def generate_ai_prompt(data):
         raise ValueError("目标分段不正确")
     if not global_instruction and not any(s["instruction"] or s["existing"] for s in segs):
         raise ValueError("请填写整体描述，或至少配置一个分段的描述/现有提示词")
-    system = build_system_prompt(mode, frames, len(segs), target, chain_continue)
-    user = build_user_message(global_instruction, mode, frames, segs, target, chain_continue)
-    text = _chat_completion(cfg, system, user, 8192 if (target == "all" and len(segs) > 1) else 4096)
+    style_preset = normalize_style_preset(data.get("style_preset"))
+    use_ref_lib = bool(data.get("use_ref_lib", True))
+    ref_info = {"text": "", "sources": [], "chars": 0}
+    if use_ref_lib and cfg.get("ref_dirs"):
+        query_parts = [global_instruction] + [s["instruction"] for s in segs if s["instruction"]]
+        ref_info = retrieve_reference_context(
+            cfg["ref_dirs"],
+            mode,
+            "\n".join(query_parts),
+            use_docs=True,
+            use_few_shot=True,
+        )
+    system = build_system_prompt(mode, frames, len(segs), target, chain_continue, style_preset=style_preset)
+    user = build_user_message(
+        global_instruction, mode, frames, segs, target, chain_continue, ref_context=ref_info["text"]
+    )
+    max_toks = min(16384, max(4096, len(segs) * 1400)) if (target == "all" and len(segs) > 1) else 4096
+    text, truncated = _chat_completion(cfg, system, user, max_toks)
+    text = strip_voice_prompt(text)
     if target == "all":
         text = normalize_ai_output(text, len(segs))
     else:
         text = _strip_leading_segment_marker(text)
-    return {"prompt": text, "model": cfg["model"], "segments": len(segs), "target": target, "frames": frames}
+    warnings = validate_h3_output(text, mode, frames, segs, target, truncated=truncated)
+    return {
+        "prompt": text,
+        "model": cfg["model"],
+        "segments": len(segs),
+        "target": target,
+        "frames": frames,
+        "effective_seconds": effective_seconds(frames),
+        "style_preset": style_preset,
+        "truncated": truncated,
+        "warnings": warnings,
+        "ref_used": {"sources": ref_info["sources"], "chars": ref_info["chars"]},
+    }
 
 
 def build_describe_system_prompt(mode, frames, seg_count, target, chain_continue):
@@ -480,11 +459,12 @@ def build_describe_system_prompt(mode, frames, seg_count, target, chain_continue
 1. 使用与用户整体描述相同的语言（默认中文）。
 2. 每段描述 1–3 句话，具体写出：画面主体与动作、关键台词（写明是谁说的）、镜头运动/景别、光线与氛围；不要空泛。
 3. 生成模式：{MODE_NAMES.get(mode, mode)}；每段时长约 {frames} 帧（{frames / 24.0:.1f} 秒），台词长度必须匹配时长。
-4. 第 1 段负责建立场景与人物；后续分段：{cont_note}。
-5. 尊重每段配置的参考图与音色：有人物参考图时用人物称呼（如“女生/男生/人物 A”）；有音色绑定时只把它当作该人物声音特点的参考，不要写 <Audio> 或技术标签；不要编造不存在的参考图。
-6. 如果某段已填写描述或提供了现有提示词，请在其基础上补全或调整，不要无故偏离；如果某段描述为空，请根据整体要求与前后段自然补全。
-7. 只输出分段描述正文，不要写 subject_definitions / detailed_description 等 H3 字段，不要解释，不要 markdown 代码块。
-8. {out_rule}"""
+4. 防变形与肢体稳定要求：每段只安排 1–2 个清晰连贯、节奏平稳的自然动作，明确写出人物手脚姿态或道具握持方式（如双手自然垂落、稳稳踩在地面、单手轻握麦克风），避免快速 360° 转身、剧烈肢体交缠、复杂快速手部动作或高频切镜，以免视频生成出现变形或手脚不全。
+5. 第 1 段负责建立场景与人物；后续分段：{cont_note}。
+6. 尊重每段配置的参考图与音色：有人物参考图时用人物称呼（如“女生/男生/人物 A”）；有音色绑定时只把它当作该人物声音特点的参考，不要写 <Audio> 或技术标签；不要编造不存在的参考图。
+7. 如果某段已填写描述或提供了现有提示词，请在其基础上补全或调整，不要无故偏离；如果某段描述为空，请根据整体要求与前后段自然补全。
+8. 只输出分段描述正文，不要写 subject_definitions / detailed_description 等 H3 字段，不要解释，不要 markdown 代码块。
+9. {out_rule}"""
 
 
 def build_describe_user_message(global_instruction, mode, frames, segs, target, chain_continue):
@@ -600,8 +580,27 @@ def generate_ai_descriptions(data):
         if target == "global":
             raise ValueError("请先填写任一分段描述或现有提示词，再生成整体描述")
         raise ValueError("请先填写整体描述，或至少填写某一段的描述/现有提示词")
+    use_ref_lib = bool(data.get("use_ref_lib", True))
+    ref_info = {"text": "", "sources": [], "chars": 0}
+    if use_ref_lib and cfg.get("ref_dirs"):
+        query_parts = [global_instruction] + [s["instruction"] for s in segs if s["instruction"]]
+        ref_info = retrieve_reference_context(
+            cfg["ref_dirs"],
+            mode,
+            "\n".join(query_parts),
+            use_docs=True,
+            use_few_shot=False,
+        )
     system = build_describe_system_prompt(mode, frames, len(segs), target, chain_continue)
     user = build_describe_user_message(global_instruction, mode, frames, segs, target, chain_continue)
-    text = _chat_completion(cfg, system, user, 4096)
+    if ref_info["text"]:
+        user += "\n\n---\n" + ref_info["text"]
+    text, _truncated = _chat_completion(cfg, system, user, 4096)
     descriptions = _parse_descriptions(text, segs, target)
-    return {"descriptions": descriptions, "model": cfg["model"], "segments": len(segs), "target": target}
+    return {
+        "descriptions": descriptions,
+        "model": cfg["model"],
+        "segments": len(segs),
+        "target": target,
+        "ref_used": {"sources": ref_info["sources"], "chars": ref_info["chars"]},
+    }

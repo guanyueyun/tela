@@ -4,12 +4,16 @@ let _aiDescribing = false;
 let _aiStatusInfo = null;
 let _aiResultTarget = "all";
 let _aiResultCache = {};
+let _aiCacheMode = "";
 let _aiLastResultKey = "";
 let _aiCfgSaving = false;
+let _aiAbortCtrl = null;
 
 function aiDurationText(frames){
-  const sec = frames / 24;
-  return `${frames} 帧 ≈ ${sec.toFixed(1)} 秒`;
+  const f = parseInt(frames, 10) || 73;
+  const sec = (f / 24).toFixed(2);
+  const grid = f >= 124 && f <= 362 && ((f - 5) % 17 === 0);
+  return grid ? `${f} 帧 = ${sec}s（17k+5 网格）` : `${f} 帧 ≈ ${sec}s`;
 }
 
 async function loadAiStatus(force){
@@ -23,7 +27,23 @@ async function loadAiStatus(force){
   return _aiStatusInfo;
 }
 
-async function refreshAiHints(){
+const AI_REF_LIB_PREF_KEY = "tela_ai_use_ref_lib";
+
+function loadAiUseRefPref(){
+  try {
+    const v = localStorage.getItem(AI_REF_LIB_PREF_KEY);
+    if (v === "0") return false;
+    if (v === "1") return true;
+  } catch(e) {}
+  return true;
+}
+
+function saveAiUseRefPref(val){
+  try { localStorage.setItem(AI_REF_LIB_PREF_KEY, val ? "1" : "0"); } catch(e) {}
+}
+
+async function refreshAiHints(opts){
+  const notifyMissing = !!(opts && opts.notifyMissing);
   const st = await loadAiStatus(true);
   const hint = $("#aiModelHint");
   if (hint) hint.textContent = st.configured ? `模型：${st.model}` : "未配置 API Key（ui/ai_config.json）";
@@ -46,6 +66,37 @@ async function refreshAiHints(){
   if (ph) {
     ph.textContent = photoTxt;
     ph.classList.toggle("warn", state.mode !== "t2v" && !valid.length);
+  }
+  const refHint = $("#aiRefLibHint");
+  const refCb = $("#aiUseRefLib");
+  const rs = st.ref_status || {};
+  const missing = Array.isArray(rs.missing_dirs) ? rs.missing_dirs : [];
+  if (refHint) {
+    refHint.classList.remove("ok", "warn");
+    if (rs.ready) {
+      if (missing.length) {
+        refHint.textContent = `部分就绪（${rs.json_count || 0} JSON · ${rs.doc_count || 0} 文档 · ${missing.length} 个目录失效，点击重配）`;
+        refHint.classList.add("warn");
+      } else {
+        refHint.textContent = `就绪（${rs.json_count || 0} JSON · ${rs.doc_count || 0} 文档）`;
+        refHint.classList.add("ok");
+      }
+    } else if (missing.length) {
+      refHint.textContent = `目录不存在（${missing.length} 个失效，点击重新配置）`;
+      refHint.classList.add("warn");
+    } else if ((rs.dirs || []).length) {
+      refHint.textContent = "目录内无可用文件（点击配置）";
+      refHint.classList.add("warn");
+    } else {
+      refHint.textContent = "未配置（不影响生成，点击配置）";
+    }
+  }
+  if (refCb) {
+    refCb.disabled = !rs.ready;
+    refCb.checked = rs.ready ? loadAiUseRefPref() : false;
+  }
+  if (notifyMissing && missing.length) {
+    uiToast(`检测到 ${missing.length} 个本地参考库目录不存在，可在「模型配置」中重新设置（不影响正常生成）`, "warn");
   }
 }
 
@@ -112,16 +163,22 @@ function refreshAiSegExistingFromEditor(force){
   });
 }
 
+const _aiSegDescCache = {};
+const _aiSegExistingCache = {};
+const _aiSegExistingDirty = {};
+
 function renderAiSegCards(){
   const box = $("#aiSegList");
   if (!box) return;
-  const oldDesc = {}, oldExisting = {}, oldExistingDirty = {};
-  box.querySelectorAll("[data-ai-seg-desc]").forEach(t => { oldDesc[t.dataset.aiSegDesc] = t.value; });
+  box.querySelectorAll("[data-ai-seg-desc]").forEach(t => { _aiSegDescCache[t.dataset.aiSegDesc] = t.value; });
   box.querySelectorAll("[data-ai-seg-existing]").forEach(t => {
-    oldExisting[t.dataset.aiSegExisting] = t.value;
-    oldExistingDirty[t.dataset.aiSegExisting] = t.dataset.dirty === "1";
+    _aiSegExistingCache[t.dataset.aiSegExisting] = t.value;
+    _aiSegExistingDirty[t.dataset.aiSegExisting] = t.dataset.dirty === "1";
   });
-  let n = parseInt($("#aiSegCount").value, 10);
+  const oldDesc = _aiSegDescCache, oldExisting = _aiSegExistingCache, oldExistingDirty = _aiSegExistingDirty;
+  const rawVal = ($("#aiSegCount").value || "").trim();
+  if (!rawVal) return;
+  let n = parseInt(rawVal, 10);
   if (!Number.isFinite(n)) n = 1;
   n = Math.max(1, Math.min(20, n));
   const cont = !!state.chainContinue;
@@ -185,6 +242,25 @@ function syncAiResultEdit(){
   if (r && ta) r.text = ta.value || "";
 }
 
+function renderAiValidationBox(r){
+  const box = $("#aiValidationBox");
+  if (!box) return;
+  if (!r) { box.hidden = true; box.innerHTML = ""; return; }
+  const warns = Array.isArray(r.warnings) ? r.warnings : [];
+  const refUsed = r.ref_used || {};
+  const sources = Array.isArray(refUsed.sources) ? refUsed.sources : [];
+  const refHtml = sources.length
+    ? `<span class="ai-ref-badge" title="${escapeHtml(sources.join("、"))}">已参考：${escapeHtml(sources.slice(0, 3).join("、"))}${sources.length > 3 ? ` 等 ${sources.length} 项` : ""}</span>`
+    : "";
+  box.className = "ai-val-box " + (warns.length ? "warn" : "ok");
+  const badge = warns.length ? `⚠ H3 规范提醒（${warns.length} 项）` : "✓ H3 规范校验通过";
+  const listHtml = warns.length
+    ? `<ul class="ai-val-list">${warns.map(w => `<li>${escapeHtml(w)}</li>`).join("")}</ul>`
+    : "";
+  box.innerHTML = `<div class="ai-val-head"><span class="ai-val-badge">${badge}</span>${refHtml}</div>${listHtml}`;
+  box.hidden = false;
+}
+
 // 打开某个目标（"all" 或分段号）已缓存的生成结果
 function openAiResultFor(target){
   const key = aiResultKey(target);
@@ -197,6 +273,7 @@ function openAiResultFor(target){
   if (ta) ta.value = r.text || "";
   const label = $("#aiResultLabel");
   if (label) label.textContent = r.label || "生成结果";
+  renderAiValidationBox(r);
   showAiResultView(true);
   updateAiResultIndicators();
   return true;
@@ -236,6 +313,12 @@ function showAiResultView(show){
 }
 
 function openAiPromptModal(){
+  if (_aiCacheMode && _aiCacheMode !== state.mode) {
+    _aiResultCache = {};
+    _aiLastResultKey = "";
+    _aiResultTarget = "all";
+  }
+  _aiCacheMode = state.mode;
   const seg = $("#aiSegCount");
   if (seg) seg.value = currentChainSegs();
   const status = $("#aiStatus");
@@ -243,13 +326,17 @@ function openAiPromptModal(){
   showAiResultView(false);
   renderAiSegCards();
   refreshAiSegExistingFromEditor(false);
-  refreshAiHints();
+  refreshAiHints({ notifyMissing: true });
   updateAiResultIndicators();
   $("#aiPromptModal").classList.add("open");
   setTimeout(() => { const inp = $("#aiInstruction"); if (inp) inp.focus(); }, 60);
 }
 
 function closeAiPromptModal(){
+  if (_aiAbortCtrl) {
+    try { _aiAbortCtrl.abort(); } catch(e) {}
+    _aiAbortCtrl = null;
+  }
   const m = $("#aiPromptModal");
   if (m) m.classList.remove("open");
 }
@@ -275,12 +362,16 @@ function readAiSegments(){
 }
 
 function collectAiPayload(target){
+  const presetEl = $("#aiStylePreset");
+  const refCb = $("#aiUseRefLib");
   return {
     global_instruction: $("#aiInstruction").value.trim(),
     mode: state.mode,
     frames: currentFrames(),
     chain_continue: !!state.chainContinue,
     merge: !!state.merge,
+    style_preset: presetEl ? presetEl.value : "standard",
+    use_ref_lib: refCb ? (refCb.checked && !refCb.disabled) : false,
     target: target === undefined ? "all" : target,
     segments: readAiSegments(),
   };
@@ -326,7 +417,8 @@ async function runAiDescribe(target){
       confirmOpts = {
         title: "重新生成整体描述",
         desc: "将用 AI 生成的全局要求覆盖当前整体描述，是否继续？",
-        type: "warn",
+        danger: false,
+        tone: "warn",
         okText: "继续生成",
       };
     }
@@ -338,7 +430,8 @@ async function runAiDescribe(target){
         desc: target === "all"
           ? "将用 AI 生成的描述覆盖已填写的分段描述（空段会按配置补全），是否继续？"
           : `将用 AI 生成的描述覆盖第 ${target} 段当前已填写的描述，是否继续？`,
-        type: "warn",
+        danger: false,
+        tone: "warn",
         okText: "继续生成",
       };
     }
@@ -354,10 +447,12 @@ async function runAiDescribe(target){
     ? "AI 正在生成整体描述，请稍候…"
     : (target === "all" ? "AI 正在生成全部分段描述，请稍候…" : `AI 正在生成第 ${target} 段描述，请稍候…`);
   try {
+    _aiAbortCtrl = new AbortController();
     const res = await fetch("/api/ai/describe", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
+      signal: _aiAbortCtrl.signal,
     });
     const data = await res.json();
     if (data.error) {
@@ -383,9 +478,14 @@ async function runAiDescribe(target){
     if (st) st.textContent = target === "all" ? `已生成 ${cnt} 段描述 · ${data.model || ""}` : `第 ${target} 段描述已生成 · ${data.model || ""}`;
     uiToast(target === "all" ? `已生成 ${cnt} 段描述，可编辑后再生成提示词` : `第 ${target} 段描述已生成`, "ok");
   } catch(e) {
+    if (e && e.name === "AbortError") {
+      if (st) st.textContent = "已取消生成";
+      return;
+    }
     uiToast("AI 生成描述失败：" + e, "error");
     if (st) st.textContent = "生成描述失败";
   } finally {
+    _aiAbortCtrl = null;
     _aiDescribing = false;
     setAiBusyUI(false);
   }
@@ -410,10 +510,12 @@ async function runAiGenerate(target){
   }
   setAiGeneratingBusy(true, target);
   try {
+    _aiAbortCtrl = new AbortController();
     const res = await fetch("/api/ai/prompt", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
+      signal: _aiAbortCtrl.signal,
     });
     const data = await res.json();
     if (data.error) {
@@ -430,12 +532,21 @@ async function runAiGenerate(target){
     const labelText = target === "all"
       ? `全部 ${data.segments || payload.segments.length} 段提示词`
       : `第 ${target} 段提示词`;
-    _aiResultCache[key] = { text: data.prompt || "", label: labelText, model: data.model || "", applied: false };
+    _aiCacheMode = state.mode;
+    _aiResultCache[key] = {
+      text: data.prompt || "",
+      label: labelText,
+      model: data.model || "",
+      warnings: Array.isArray(data.warnings) ? data.warnings : [],
+      ref_used: data.ref_used || { sources: [], chars: 0 },
+      applied: false,
+    };
     _aiLastResultKey = key;
     _aiResultTarget = target;
     $("#aiResult").value = data.prompt || "";
     const label = $("#aiResultLabel");
     if (label) label.textContent = labelText;
+    renderAiValidationBox(_aiResultCache[key]);
     showAiResultView(true);
     updateAiResultIndicators();
     const st = $("#aiStatus");
@@ -449,10 +560,20 @@ async function runAiGenerate(target){
       uiToast(`第 ${target} 段提示词已生成`, "ok");
     }
   } catch(e) {
+    if (e && e.name === "AbortError") {
+      const st = $("#aiStatus");
+      if (st) st.textContent = "已取消生成";
+      if (target !== "all") {
+        const cs = document.querySelector(`[data-ai-seg-status="${target}"]`);
+        if (cs) cs.textContent = "已取消";
+      }
+      return;
+    }
     uiToast("AI 生成失败：" + e, "error");
     const st = $("#aiStatus");
     if (st) st.textContent = "生成失败";
   } finally {
+    _aiAbortCtrl = null;
     setAiGeneratingBusy(false, target);
     if (target !== "all") {
       const cs = document.querySelector(`[data-ai-seg-status="${target}"]`);
@@ -480,6 +601,8 @@ function applyAiPromptResult(){
     segs = segs.slice(0, 20);
     $("#prompt").value = segs[0];
     $("#prompt").dataset.auto = "0";
+    state.selectedPromptId = "";
+    if (typeof renderPromptSelect === "function") renderPromptSelect();
     if (!$("#promptName").value.trim()) $("#promptName").value = "AI 生成提示词";
     setChainSegs(segs.length);
     if (segs.length > 1) {
@@ -502,6 +625,8 @@ function applyAiPromptResult(){
   if (k === 1) {
     $("#prompt").value = text;
     $("#prompt").dataset.auto = "0";
+    state.selectedPromptId = "";
+    if (typeof renderPromptSelect === "function") renderPromptSelect();
   } else {
     if (currentChainSegs() < k) setChainSegs(k);
     const t = document.querySelector(`#chainPrompts textarea[data-seg="${k}"]`);
@@ -534,8 +659,53 @@ async function copyAiPromptResult(){
   }
 }
 
+function exportAiPromptJson(){
+  const text = ($("#aiResult").value || "").trim();
+  if (!text) { uiToast("暂无可导出的内容", "warn"); return; }
+  const target = _aiResultTarget || "all";
+  let segTexts = [];
+  if (target === "all") {
+    const parsed = parseImportedPrompt(text, "AI生成提示词.txt");
+    segTexts = (parsed.segments || []).map(s => String(s || "").trim()).filter(Boolean);
+    if (!segTexts.length) segTexts = [text];
+  } else {
+    segTexts = [text];
+  }
+  const validMain = state.mode === "t2v" ? [] : state.photos.filter(isValidPhoto).map(p => p.name);
+  const segObjs = segTexts.map((pText, idx) => {
+    const segIdx = target === "all" ? (idx + 1) : parseInt(target, 10);
+    let photos = validMain;
+    if (state.mode !== "t2v" && segIdx > 1 && typeof resolveSegPhotos === "function") {
+      photos = resolveSegPhotos(segIdx).filter(isValidPhoto).map(p => p.name);
+    }
+    return { prompt: pText, photos };
+  });
+  const baseName = ($("#promptName") && $("#promptName").value.trim()) || "AI生成提示词";
+  const payload = {
+    name: baseName,
+    title: baseName.slice(0, 18),
+    mode: state.mode,
+    frames: currentFrames(),
+    merge: !!state.merge,
+    chain_continue: !!state.chainContinue,
+    photos: validMain,
+    segments: segObjs,
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2) + "\n"], { type: "application/json;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  const safeName = baseName.replace(/[\\/:*?"<>|]+/g, "_").slice(0, 40) || "tela_prompt";
+  a.href = url;
+  a.download = `${safeName}.json`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  uiToast(`已导出 7860 JSON（${segObjs.length} 段）`, "ok");
+}
+
 /* ---------- 模型配置 ---------- */
-async function openAiConfigModal(){
+async function openAiConfigModal(focusField){
   const status = $("#aiCfgStatus");
   if (status) status.textContent = "";
   const keyInp = $("#aiCfgKey");
@@ -545,8 +715,28 @@ async function openAiConfigModal(){
   $("#aiCfgModel").value = st.model || "";
   $("#aiCfgKeyHint").textContent = st.configured ? `当前已保存：${st.api_key_hint || "已配置"}` : "当前未配置 API Key";
   keyInp.placeholder = st.configured ? "留空表示不修改已保存的 Key" : "请输入 API Key";
+  const refTa = $("#aiCfgRefDirs");
+  if (refTa) refTa.value = (st.ref_dirs || []).join("\n");
+  const refHint = $("#aiCfgRefHint");
+  if (refHint) {
+    const rs = st.ref_status || {};
+    const miss = Array.isArray(rs.missing_dirs) ? rs.missing_dirs : [];
+    if (rs.ready) {
+      refHint.textContent = `已扫描到 ${rs.json_count || 0} 个 JSON 范例、${rs.doc_count || 0} 个文档`
+        + (miss.length ? `（另有 ${miss.length} 个目录不存在：${miss.join("；")}）` : "");
+    } else if (miss.length) {
+      refHint.textContent = `以下目录不存在，请重新设置路径（留空也不影响生成）：${miss.join("；")}`;
+    } else if ((rs.dirs || []).length) {
+      refHint.textContent = "已配置目录但未扫描到可用 .json / .md / .txt 文件，请检查路径";
+    } else {
+      refHint.textContent = "未配置本地参考库目录（不配置也能正常生成）；配置后可在生成弹窗开关是否读取";
+    }
+  }
   $("#aiConfigModal").classList.add("open");
-  setTimeout(() => $("#aiCfgBaseUrl").focus(), 60);
+  setTimeout(() => {
+    const el = focusField === "ref" ? $("#aiCfgRefDirs") : $("#aiCfgBaseUrl");
+    if (el) el.focus();
+  }, 60);
 }
 
 function closeAiConfigModal(){
@@ -559,6 +749,8 @@ async function saveAiConfig(){
   const base_url = $("#aiCfgBaseUrl").value.trim();
   const model = $("#aiCfgModel").value.trim();
   const api_key = $("#aiCfgKey").value.trim();
+  const refTa = $("#aiCfgRefDirs");
+  const ref_dirs = refTa ? refTa.value.split(/\r?\n/).map(s => s.trim()).filter(Boolean) : [];
   if (!base_url) { uiToast("请填写接口地址", "warn"); return; }
   if (!/^https?:\/\//i.test(base_url)) { uiToast("接口地址需以 http:// 或 https:// 开头", "warn"); return; }
   if (!model) { uiToast("请填写模型名称", "warn"); return; }
@@ -570,7 +762,7 @@ async function saveAiConfig(){
     const res = await fetch("/api/ai/config", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ base_url, model, api_key }),
+      body: JSON.stringify({ base_url, model, api_key, ref_dirs }),
     });
     const data = await res.json();
     if (data.error) {
@@ -618,6 +810,12 @@ function initAiPrompt(){
   $("#btnAiRegenerate").onclick = () => runAiGenerate(_aiResultTarget || "all");
   $("#btnAiApply").onclick = applyAiPromptResult;
   $("#btnAiCopy").onclick = copyAiPromptResult;
+  const exportBtn = $("#btnAiExportJson");
+  if (exportBtn) exportBtn.onclick = exportAiPromptJson;
+  const refCb = $("#aiUseRefLib");
+  if (refCb) refCb.onchange = () => saveAiUseRefPref(refCb.checked);
+  const refHintBtn = $("#aiRefLibHint");
+  if (refHintBtn) refHintBtn.onclick = () => openAiConfigModal("ref");
   const segCount = $("#aiSegCount");
   if (segCount) segCount.oninput = renderAiSegCards;
   const genDescsBtn = $("#btnAiGenDescs");

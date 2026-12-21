@@ -16,19 +16,31 @@ from ..trash_store import save_trash
 
 def handle_post_render(handler, path, parsed, qs, body):
     """POST /api/render"""
-    req = json.loads(body.decode("utf-8") or "{}")
+    req = handler.read_json_dict(body)
+    if req is None:
+        return
     force_queue = bool(req.pop("queue_only", False))
     job = Job(req)
-    if force_queue:
-        with state.CURRENT_LOCK:
+    with state.CURRENT_LOCK:
+        if (state.CURRENT and state.CURRENT.status in ("starting", "running") and state.CURRENT.id == job.id) \
+                or any(q.id == job.id for q in state.QUEUE) or job.id in state.MERGING_CHAINS:
+            handler.send_json({"error": "同编号任务正在运行、排队或拼接中，请勿重复提交"}, 409)
+            return
+        if force_queue or (state.CURRENT and state.CURRENT.status in ("starting", "running")) or state.MERGING_CHAINS:
             job.status = "queued"
             job.phase = "排队中"
             state.QUEUE.append(job)
             started, pos = False, len(state.QUEUE)
-    else:
-        started, pos = enqueue_job(job)
+        else:
+            job.status = "starting"
+            job.phase = "准备中"
+            state.CURRENT = job
+            job.thread = threading.Thread(target=run_job, args=(job,), daemon=True)
+            job.thread.start()
+            started, pos = True, 0
     cur_snap, qv, tv = current_state_snapshot()
     handler.send_json({
+        "ok": True,
         "job": job.snapshot() if started else cur_snap,
         "queued": not started,
         "position": pos,
@@ -43,6 +55,9 @@ def handle_post_queue_start(handler, path, parsed, qs, body):
     with state.CURRENT_LOCK:
         if state.CURRENT and state.CURRENT.status in ("starting", "running"):
             handler.send_json({"error": "当前已有任务在运行"}, 409)
+            return
+        if state.MERGING_CHAINS:
+            handler.send_json({"error": "当前有分段视频正在拼接，请稍候再启动队列"}, 409)
             return
         if not state.QUEUE:
             handler.send_json({"error": "队列为空"}, 400)
@@ -61,17 +76,24 @@ def handle_post_queue_start(handler, path, parsed, qs, body):
 
 def handle_post_queue_reorder(handler, path, parsed, qs, body):
     """POST /api/queue/reorder"""
-    data = json.loads(body.decode("utf-8") or "{}")
+    data = handler.read_json_dict(body)
+    if data is None:
+        return
     ids = data.get("ids")
     if not isinstance(ids, list):
         handler.send_json({"error": "缺少顺序列表"}, 400)
         return
     with state.CURRENT_LOCK:
         by_id = {q.id: q for q in state.QUEUE}
-        new_q = [by_id[i] for i in ids if i in by_id]
-        want = set(ids)
+        seen = set()
+        new_q = []
+        for i in ids:
+            if i in by_id and i not in seen:
+                seen.add(i)
+                new_q.append(by_id[i])
         for q in state.QUEUE:
-            if q.id not in want:
+            if q.id not in seen:
+                seen.add(q.id)
                 new_q.append(q)
         state.QUEUE[:] = new_q
         qv = [q.view() for q in state.QUEUE]
@@ -81,7 +103,9 @@ def handle_post_queue_reorder(handler, path, parsed, qs, body):
 
 def handle_post_queue_update(handler, path, parsed, qs, body):
     """POST /api/queue/update、/api/trash/update"""
-    data = json.loads(body.decode("utf-8") or "{}")
+    data = handler.read_json_dict(body)
+    if data is None:
+        return
     jid = as_text(data.get("id")).strip()
     is_trash = path.startswith("/api/trash")
     found = False
@@ -115,7 +139,9 @@ def handle_post_queue_update(handler, path, parsed, qs, body):
 
 def handle_post_queue_remove(handler, path, parsed, qs, body):
     """POST /api/queue/remove"""
-    data = json.loads(body.decode("utf-8") or "{}")
+    data = handler.read_json_dict(body)
+    if data is None:
+        return
     jid = as_text(data.get("id")).strip()
     with state.CURRENT_LOCK:
         idx = next((i for i, q in enumerate(state.QUEUE) if q.id == jid), None)
@@ -139,19 +165,33 @@ def handle_post_queue_remove(handler, path, parsed, qs, body):
 
 def handle_post_trash_restore(handler, path, parsed, qs, body):
     """POST /api/trash/restore"""
-    data = json.loads(body.decode("utf-8") or "{}")
+    data = handler.read_json_dict(body)
+    if data is None:
+        return
     jid = as_text(data.get("id")).strip()
     with state.CURRENT_LOCK:
         idx = next((i for i, t in enumerate(state.TRASH) if t.get("id") == jid), None)
         if idx is None:
             handler.send_json({"error": "删除列表中找不到该任务"}, 404)
             return
-        t = state.TRASH.pop(idx)
+        t = state.TRASH[idx]
         req_copy = dict(t.get("req") or {})
         if t.get("title") and not req_copy.get("title"):
             req_copy["title"] = t.get("title")
         job = Job(req_copy)
-        job.id = t.get("id") or job.id
+        orig_id = t.get("id") or job.id
+        in_conflict = (
+            (state.CURRENT and state.CURRENT.status in ("starting", "running") and state.CURRENT.id == orig_id)
+            or any(q.id == orig_id for q in state.QUEUE)
+            or orig_id in state.MERGING_CHAINS
+        )
+        if in_conflict:
+            if req_copy.get("resume_id"):
+                handler.send_json({"error": "同编号续写任务正在运行、排队或拼接中，无法恢复"}, 409)
+                return
+        else:
+            job.id = orig_id
+        state.TRASH.pop(idx)
         job.created = t.get("created", time.time())
         job.status = "queued"
         job.phase = "排队中"
@@ -164,7 +204,9 @@ def handle_post_trash_restore(handler, path, parsed, qs, body):
 
 def handle_post_trash_delete(handler, path, parsed, qs, body):
     """POST /api/trash/delete"""
-    data = json.loads(body.decode("utf-8") or "{}")
+    data = handler.read_json_dict(body)
+    if data is None:
+        return
     jid = as_text(data.get("id")).strip()
     with state.CURRENT_LOCK:
         before = len(state.TRASH)
@@ -184,10 +226,7 @@ def handle_post_cancel(handler, path, parsed, qs, body):
         job = state.CURRENT
         proc = None
         if job and job.status in ("starting", "running"):
-            job.cancelled = True
-            job.status = "cancelled"
-            job.phase = "正在停止…"
-            proc = job.proc
+            proc = job.mark_cancelled("正在停止…")
     if job and job.cancelled:
         try:
             if proc and os.name == "nt":

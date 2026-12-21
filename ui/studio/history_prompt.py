@@ -4,15 +4,16 @@ import json
 import os
 import random
 import re
+import urllib.parse
 from pathlib import Path
 
 from . import state
 from .config import EXTEND_SPAN, JOB_DIR, MAX_CHAIN, MAX_FRAMES, OUT_DIR, POSELIB_DIR, SEG_DIR, UPLOAD_DIR
-from .utils import as_text, atomic_write_text
+from .utils import as_text, atomic_write_text, is_within_dir
 from .titles import load_titles, set_single_title
 from .media import video_frame_count
 from .history import chain_generated_indices
-from .voice_refs import resolve_voice_ref
+from .voice_refs import resolve_voice_ref, strip_voice_prompt
 
 
 def _infer_mode_from_prompts(prompts):
@@ -104,7 +105,10 @@ def get_history_prompt(kind, key):
         is_queued = any(q.id == job_id for q in state.QUEUE)
 
     titles = load_titles()
-    title = as_text(manifest.get("title") or meta.get("title") or (titles.get(raw_key, "") if kind == "single" else "")).strip()
+    if kind == "single":
+        title = as_text(titles[raw_key] if raw_key in titles else meta.get("title") or "").strip()
+    else:
+        title = as_text(manifest.get("title") or meta.get("title") or "").strip()
     mode = as_text(meta.get("mode") or "").strip()
     frames = manifest.get("frames") or meta.get("frames")
     if not frames and kind == "single" and (OUT_DIR / raw_key).is_file():
@@ -124,7 +128,7 @@ def get_history_prompt(kind, key):
         audio_refs.append({
             "photo": as_text(item.get("photo") or "").strip(),
             "path": str(voice) if voice else "",
-            "url": ("/voice-refs/" + voice.name) if voice else "",
+            "url": ("/voice-refs/" + urllib.parse.quote(voice.name)) if voice else "",
             "name": name,
         })
     merge = manifest.get("merge") if "merge" in manifest else meta.get("merge")
@@ -142,7 +146,7 @@ def get_history_prompt(kind, key):
                 continue
             idx = int(mm.group(1))
             try:
-                txt = fp.read_text(encoding="utf-8").strip()
+                txt = strip_voice_prompt(fp.read_text(encoding="utf-8"))
             except Exception:
                 txt = ""
             by_idx[idx] = txt
@@ -194,16 +198,16 @@ def get_history_prompt(kind, key):
         pf = JOB_DIR / f"{job_id}.txt"
         if pf.is_file():
             try:
-                txt = pf.read_text(encoding="utf-8").strip()
+                txt = strip_voice_prompt(pf.read_text(encoding="utf-8"))
             except Exception:
                 txt = ""
         if not txt and meta.get("prompt"):
-            txt = as_text(meta.get("prompt")).strip()
+            txt = strip_voice_prompt(as_text(meta.get("prompt")))
         if not txt:
             pf1 = JOB_DIR / f"{job_id}_seg01.txt"
             if pf1.is_file():
                 try:
-                    txt = pf1.read_text(encoding="utf-8").strip()
+                    txt = strip_voice_prompt(pf1.read_text(encoding="utf-8"))
                 except Exception:
                     txt = ""
         if txt:
@@ -318,8 +322,7 @@ def save_history_prompt(data):
             return None, "找不到该多段历史记录", 404
     else:
         target = (OUT_DIR / raw_key).resolve()
-        root = OUT_DIR.resolve()
-        if not (str(target).startswith(str(root) + os.sep) and target.is_file()):
+        if not (is_within_dir(target, OUT_DIR) and target.is_file()):
             return None, "找不到该历史视频文件", 404
         m = re.match(r"^render_(.+)\.mp4$", raw_key, flags=re.IGNORECASE)
         job_id = m.group(1) if m else Path(raw_key).stem
@@ -327,6 +330,10 @@ def save_history_prompt(data):
     with state.CURRENT_LOCK:
         if state.CURRENT and state.CURRENT.status in ("starting", "running") and state.CURRENT.id == job_id:
             return None, "该任务正在生成中，请等待完成或停止后再修改提示词", 409
+        if any(q.id == job_id for q in state.QUEUE):
+            return None, "该任务正在队列中等待执行，请先移除或等待完成后再修改提示词", 409
+        if job_id in state.MERGING_CHAINS:
+            return None, "该任务正在拼接中，请稍候再修改提示词", 409
 
     meta = {}
     meta_file = JOB_DIR / f"{job_id}.meta.json"

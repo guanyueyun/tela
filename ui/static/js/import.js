@@ -248,6 +248,8 @@ async function importPromptText(raw, filename){
   applyImportedChainOptions(meta.merge, meta.chain_continue);
   $("#prompt").value = segs[0] || "";
   $("#prompt").dataset.auto = "0";
+  state.selectedPromptId = "";
+  renderPromptSelect();
   if (meta.name) $("#promptName").value = meta.name;
   else if (filename) $("#promptName").value = filename.replace(/\.(txt|json)$/i, "");
   if (meta.title && $("#workTitle")) $("#workTitle").value = meta.title;
@@ -261,7 +263,11 @@ async function importPromptText(raw, filename){
     const { globalSlots, segSlots } = extractPlanPhotoSlots(planData || { photos: globalPhotos, segment_photos: segPhotos, missing }, segs.length);
     const seg1 = (segSlots[0] && segSlots[0].length) ? segSlots[0] : [];
     const mainList = seg1.length ? seg1 : globalSlots;
-    if (mainList && mainList.length) state.photos = mainList.map(clonePhotoSlot).filter(Boolean);
+    const cap = maxPhotos();
+    if (mainList && mainList.length) {
+      if (mainList.length > cap) uiToast(`当前模式最多支持 ${cap} 张主参考图，已自动保留前 ${cap} 张`, "warn");
+      state.photos = mainList.slice(0, cap).map(clonePhotoSlot).filter(Boolean);
+    }
     for (let i = 2; i <= segs.length; i++) {
       const own = (segSlots[i - 1] && segSlots[i - 1].length) ? segSlots[i - 1] : [];
       if (own.length) {
@@ -287,7 +293,8 @@ async function importPromptText(raw, filename){
   renderChainPrompts();
   if (warnings.length || missing.length) showImportWarnings(warnings, missing, "#importWarnBox");
   if (status) {
-    const missTip = warnings.length ? ` · ⚠️ ${warnings.length} 张参考图未找到` : "";
+    const missCount = warnings.length || missing.length;
+    const missTip = missCount ? ` · ⚠️ ${missCount} 张参考图未找到` : "";
     status.textContent = `已导入 ${segs.length} 段提示词` +
       (refCount ? `与 ${refCount} 张参考图` : "") + missTip;
   }

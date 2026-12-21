@@ -29,7 +29,7 @@ def run_job(job):
 
 def enqueue_job(job):
     with state.CURRENT_LOCK:
-        if state.CURRENT and state.CURRENT.status in ("starting", "running"):
+        if (state.CURRENT and state.CURRENT.status in ("starting", "running")) or state.MERGING_CHAINS:
             job.status = "queued"
             job.phase = "排队中"
             state.QUEUE.append(job)
@@ -48,6 +48,8 @@ def advance_queue(finished):
         if state.CURRENT is not finished:
             return
         state.CURRENT = None
+        if state.MERGING_CHAINS:
+            return
         while state.QUEUE:
             nxt = state.QUEUE.pop(0)
             nxt.status = "starting"
@@ -71,6 +73,10 @@ def trash_view(t):
     c = req.get("chain_continue", False)
     if isinstance(c, str):
         c = c.strip().lower() in ("1", "true", "on", "yes")
+    try:
+        resume_from = max(1, int(req.get("resume_from") or 1))
+    except (TypeError, ValueError):
+        resume_from = 1
     return {
         "id": t.get("id", ""),
         "title": t.get("title", ""),
@@ -87,7 +93,7 @@ def trash_view(t):
             for seg in (req.get("segment_photos") or []) if isinstance(seg, list)
         ],
         "extend_source": as_text(req.get("extend_source") or ""),
-        "resume_from": int(req.get("resume_from") or 1),
+        "resume_from": resume_from,
         "created": t.get("created", t.get("trash_ts", 0)),
     }
 

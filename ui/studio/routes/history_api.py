@@ -6,8 +6,8 @@ import threading
 import urllib.parse
 
 from .. import state
-from ..config import OUT_DIR, SEG_DIR
-from ..utils import as_text, atomic_write_text
+from ..config import JOB_DIR, OUT_DIR, SEG_DIR
+from ..utils import as_text, atomic_write_text, is_within_dir
 from ..titles import set_single_title
 from ..job import Job
 from ..media import merge_segments
@@ -32,9 +32,26 @@ def handle_get_history_prompt(handler, path, parsed, qs, body):
     handler.send_json(info)
 
 
+def _sync_meta_title(job_id, title):
+    if not job_id:
+        return
+    mf = JOB_DIR / f"{job_id}.meta.json"
+    if not mf.is_file():
+        return
+    try:
+        d = json.loads(mf.read_text(encoding="utf-8"))
+        if isinstance(d, dict):
+            d["title"] = title
+            atomic_write_text(mf, json.dumps(d, ensure_ascii=False, indent=2))
+    except Exception:
+        pass
+
+
 def handle_post_rename(handler, path, parsed, qs, body):
     """POST /api/rename"""
-    data = json.loads(body.decode("utf-8") or "{}")
+    data = handler.read_json_dict(body)
+    if data is None:
+        return
     kind = as_text(data.get("kind")).strip()
     key = as_text(data.get("name")).strip()
     title = as_text(data.get("title")).strip()[:80]
@@ -54,25 +71,29 @@ def handle_post_rename(handler, path, parsed, qs, body):
             return
         m["title"] = title
         try:
-            mf.write_text(json.dumps(m, ensure_ascii=False, indent=2), encoding="utf-8")
+            atomic_write_text(mf, json.dumps(m, ensure_ascii=False, indent=2))
         except Exception as e:
             handler.send_json({"error": "保存标题失败：" + str(e)}, 500)
             return
+        _sync_meta_title(cid, title)
         handler.send_json({"ok": True, "title": title})
         return
     name = os.path.basename(key)
     target = (OUT_DIR / name).resolve()
-    root = OUT_DIR.resolve()
-    if not (str(target).startswith(str(root) + os.sep) and target.is_file()):
+    if not (is_within_dir(target, OUT_DIR) and target.is_file()):
         handler.send_json({"error": "找不到该视频文件"}, 404)
         return
     set_single_title(name, title)
+    if name.lower().startswith("render_") and name.lower().endswith(".mp4"):
+        _sync_meta_title(name[7:-4], title)
     handler.send_json({"ok": True, "title": title})
 
 
 def handle_post_history_prompt_save(handler, path, parsed, qs, body):
     """POST /api/history/prompt/save"""
-    data = json.loads(body.decode("utf-8") or "{}")
+    data = handler.read_json_dict(body)
+    if data is None:
+        return
     info, err, code = save_history_prompt(data)
     if err:
         handler.send_json({"error": err}, code)
@@ -82,7 +103,9 @@ def handle_post_history_prompt_save(handler, path, parsed, qs, body):
 
 def handle_post_history_resume(handler, path, parsed, qs, body):
     """POST /api/history/resume"""
-    data = json.loads(body.decode("utf-8") or "{}")
+    data = handler.read_json_dict(body)
+    if data is None:
+        return
     cid = os.path.basename(as_text(data.get("id") or data.get("key") or "").strip())
     force_queue = bool(data.get("queue_only", False))
     req, extra, err, code, need_photos = build_req_from_history("chain", cid, data, is_resume=True)
@@ -131,7 +154,9 @@ def handle_post_history_resume(handler, path, parsed, qs, body):
 
 def handle_post_history_regenerate(handler, path, parsed, qs, body):
     """POST /api/history/regenerate"""
-    data = json.loads(body.decode("utf-8") or "{}")
+    data = handler.read_json_dict(body)
+    if data is None:
+        return
     kind = as_text(data.get("kind") or "single").strip()
     key = as_text(data.get("key") or data.get("id") or "").strip()
     force_queue = bool(data.get("queue_only", False))
@@ -167,7 +192,9 @@ def handle_post_history_regenerate(handler, path, parsed, qs, body):
 
 def handle_post_chain_merge(handler, path, parsed, qs, body):
     """POST /api/chain/merge"""
-    data = json.loads(body.decode("utf-8") or "{}")
+    data = handler.read_json_dict(body)
+    if data is None:
+        return
     cid = os.path.basename(as_text(data.get("id")).strip())
     if not cid or cid in (".", ".."):
         handler.send_json({"error": "缺少任务编号"}, 400)
@@ -216,10 +243,20 @@ def handle_post_chain_merge(handler, path, parsed, qs, body):
             return
         out_name = f"render_{cid}.mp4"
         out_file = OUT_DIR / out_name
-        ok, msg = merge_segments(seg_files, out_file)
-        if not ok or not out_file.exists():
+        merge_tmp = out_file.with_name(out_file.stem + ".tmp.mp4")
+        try:
+            merge_tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        ok, msg = merge_segments(seg_files, merge_tmp)
+        if not ok or not merge_tmp.exists() or merge_tmp.stat().st_size == 0:
+            try:
+                merge_tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
             handler.send_json({"error": "拼接失败：" + (msg or "ffmpeg 出错")}, 500)
             return
+        os.replace(merge_tmp, out_file)
         m["merge"] = True
         m["final"] = out_name
         m["fade"] = 0.0

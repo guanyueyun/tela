@@ -55,39 +55,50 @@ def start_gpu_monitor(job):
     stop = threading.Event()
     log_path = GPU_LOG_DIR / f"{job.id}.csv"
     job.gpu_log = str(log_path)
-    writer = None
-    try:
-        f = open(log_path, "w", newline="", encoding="utf-8")
-        writer = csv.writer(f)
-        writer.writerow(GPU_CSV_HEADER)
-        f.flush()
-        job._gpu_file = f
-    except OSError:
-        job._gpu_file = None
     t0 = time.time()
 
     def loop():
-        while True:
-            s = sample_gpu_once()
-            if s is not None:
-                row = [
-                    round(time.time() - t0, 2), job.phase,
-                    1 if job.proc is not None else 0,
-                    s["util_gpu"], s["util_mem"], s["mem_used"], s["mem_total"],
-                    s["power"], s["temp"], s["pcie_gen"], s["pcie_width"], s["sm_mhz"],
-                ]
-                with job.lock:
-                    job.gpu_samples.append(row)
-                    if len(job.gpu_samples) > 20000:
-                        job.gpu_samples = job.gpu_samples[-10000:]
-                if writer is not None:
-                    try:
-                        writer.writerow(row)
-                        job._gpu_file.flush()
-                    except OSError:
-                        pass
-            if stop.wait(GPU_SAMPLE_INTERVAL):
-                break
+        f = None
+        writer = None
+        try:
+            f = open(log_path, "w", newline="", encoding="utf-8")
+            writer = csv.writer(f)
+            writer.writerow(GPU_CSV_HEADER)
+            f.flush()
+        except OSError:
+            f = None
+            writer = None
+        try:
+            while True:
+                s = sample_gpu_once()
+                if s is not None:
+                    with job.lock:
+                        phase = job.phase
+                        has_proc = 1 if job.proc is not None else 0
+                    row = [
+                        round(time.time() - t0, 2), phase,
+                        has_proc,
+                        s["util_gpu"], s["util_mem"], s["mem_used"], s["mem_total"],
+                        s["power"], s["temp"], s["pcie_gen"], s["pcie_width"], s["sm_mhz"],
+                    ]
+                    with job.lock:
+                        job.gpu_samples.append(row)
+                        if len(job.gpu_samples) > 20000:
+                            job.gpu_samples = job.gpu_samples[-10000:]
+                    if writer is not None and f is not None:
+                        try:
+                            writer.writerow(row)
+                            f.flush()
+                        except (OSError, ValueError):
+                            pass
+                if stop.wait(GPU_SAMPLE_INTERVAL):
+                    break
+        finally:
+            if f is not None:
+                try:
+                    f.close()
+                except OSError:
+                    pass
 
     job._gpu_thread = threading.Thread(target=loop, daemon=True)
     job._gpu_thread.start()
@@ -99,16 +110,11 @@ def stop_gpu_monitor(job, stop):
     th = getattr(job, "_gpu_thread", None)
     if th is not None:
         th.join(timeout=8)
-    try:
-        if job._gpu_file is not None:
-            job._gpu_file.close()
-    except OSError:
-        pass
-    job._gpu_file = None
     with job.lock:
         rows = list(job.gpu_samples)
     if not rows:
-        job.gpu_summary = None
+        with job.lock:
+            job.gpu_summary = None
         return
     utils = [r[3] for r in rows if r[3] is not None]
     utils_tela = [r[3] for r in rows if r[3] is not None and r[2]]
@@ -131,7 +137,8 @@ def stop_gpu_monitor(job, stop):
         "pcie": links,
         "log": job.gpu_log,
     }
-    job.gpu_summary = summary
+    with job.lock:
+        job.gpu_summary = summary
     parts = [
         f"[GPU 监控] 采样 {summary['samples']} 次 / {summary['duration_s']:.0f} 秒",
         f"GPU 平均 {summary['util_avg']}% / 峰值 {summary['util_max']}%",

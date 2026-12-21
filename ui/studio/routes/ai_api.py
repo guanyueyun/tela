@@ -12,13 +12,8 @@ def handle_get_ai_status(handler, path, parsed, qs, body):
 
 def handle_post_ai_config(handler, path, parsed, qs, body):
     """POST /api/ai/config"""
-    try:
-        data = json.loads(body.decode("utf-8") or "{}")
-    except Exception:
-        handler.send_json({"error": "请求格式不正确"}, 400)
-        return
-    if not isinstance(data, dict):
-        handler.send_json({"error": "请求格式不正确"}, 400)
+    data = handler.read_json_dict(body)
+    if data is None:
         return
     try:
         status = save_ai_config(data)
@@ -32,13 +27,8 @@ def handle_post_ai_config(handler, path, parsed, qs, body):
 
 def handle_post_ai_prompt(handler, path, parsed, qs, body):
     """POST /api/ai/prompt"""
-    try:
-        data = json.loads(body.decode("utf-8") or "{}")
-    except Exception:
-        handler.send_json({"error": "请求格式不正确"}, 400)
-        return
-    if not isinstance(data, dict):
-        handler.send_json({"error": "请求格式不正确"}, 400)
+    data = handler.read_json_dict(body)
+    if data is None:
         return
     try:
         result = generate_ai_prompt(data)
@@ -53,18 +43,10 @@ def handle_post_ai_prompt(handler, path, parsed, qs, body):
     handler.send_json(payload)
 
 
-GET_ROUTES = {
-    "/api/ai/status": handle_get_ai_status,
-}
 def handle_post_ai_describe(handler, path, parsed, qs, body):
     """POST /api/ai/describe"""
-    try:
-        data = json.loads(body.decode("utf-8") or "{}")
-    except Exception:
-        handler.send_json({"error": "请求格式不正确"}, 400)
-        return
-    if not isinstance(data, dict):
-        handler.send_json({"error": "请求格式不正确"}, 400)
+    data = handler.read_json_dict(body)
+    if data is None:
         return
     try:
         result = generate_ai_descriptions(data)
@@ -77,6 +59,11 @@ def handle_post_ai_describe(handler, path, parsed, qs, body):
     payload = {"ok": True}
     payload.update(result)
     handler.send_json(payload)
+
+
+GET_ROUTES = {
+    "/api/ai/status": handle_get_ai_status,
+}
 
 
 POST_ROUTES = {

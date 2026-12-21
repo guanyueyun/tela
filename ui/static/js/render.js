@@ -215,7 +215,10 @@ function updateButtons(){
   updateQueueStartBtn();
 }
 
+let _renderSubmitting = false;
+
 async function startRender(forceQueue){
+  if (_renderSubmitting) return;
   const frames = currentFrames();
   const segCount = currentChainSegs();
   if (state.mode !== "t2v") {
@@ -252,6 +255,7 @@ async function startRender(forceQueue){
   const prompt = $("#prompt").value.trim();
   if (!prompt) { uiToast("请填写提示词", "warn"); return; }
   if (state.extendSource && segCount > 1) { uiToast("已选择续写源时请将逐段续写选为「单段」（1 段）；要生成多段请先清空续写源", "warn"); return; }
+  if (state.extendSource && !extendPlan()) { uiToast("所选续写源视频不足 39 帧，无法续写，请更换续写源", "warn"); return; }
   const segPrompts = [prompt];
   if ((segCount > 1 && state.chainContinue) || state.extendSource) {
     if (frames <= 39) { uiToast("续写要求每段帧数大于 39（推荐至少 56 帧，约 2.4 秒）", "warn"); return; }
@@ -266,9 +270,9 @@ async function startRender(forceQueue){
       segPrompts.push(((t && t.value.trim()) || prompt));
     }
   }
-  const validMainPhotos = state.photos.filter(isValidPhoto).map(p => p.path);
+  const validMainPhotos = state.photos.filter(isValidPhoto).slice(0, maxPhotos()).map(p => p.path);
   const segPhotos = [validMainPhotos];
-  for (let i = 2; i <= segCount; i++) segPhotos.push(resolveSegPhotos(i).filter(isValidPhoto).map(p => p.path));
+  for (let i = 2; i <= segCount; i++) segPhotos.push(resolveSegPhotos(i).filter(isValidPhoto).slice(0, maxPhotos()).map(p => p.path));
   const seedRaw = parseInt($("#seed").value || "1489", 10);
   const payload = {
     mode: state.mode,
@@ -282,21 +286,35 @@ async function startRender(forceQueue){
     title: $("#workTitle") ? $("#workTitle").value.trim() : "",
     size: $("#size").value, seed: isNaN(seedRaw) ? 1489 : seedRaw, audio: $("#audio").value,
   };
-  const res = await fetch("/api/render", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(payload) });
-  const data = await res.json();
-  if (data.error) { uiToast(data.error, "error"); return; }
-  renderQueueList(data);
-  if (data.queued) {
-    switchOutTab("queue");
-    if (state.running) pollJob();
-    return;
+  _renderSubmitting = true;
+  const bRender = $("#btnRender"), bEnq = $("#btnEnqueue");
+  if (bRender) bRender.disabled = true;
+  if (bEnq) bEnq.disabled = true;
+  try {
+    const res = await fetch("/api/render", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(payload) });
+    const data = await res.json();
+    if (data.error) { uiToast(data.error, "error"); return; }
+    renderQueueList(data);
+    if (data.queued) {
+      uiToast(forceQueue ? `已加入生成队列（第 ${data.position || state.queue.length} 位）` : `当前有任务运行，已自动加入队列（第 ${data.position || state.queue.length} 位）`, "info");
+      switchOutTab("queue");
+      if (state.running) pollJob();
+      return;
+    }
+    state.lastJobStatus = "";
+    state.logClearOffset = 0;
+    state.running = true;
+    state.pollErrCount = 0;
+    state.pollNextTries = 0;
+    updateButtons();
+    pollJob();
+  } catch(e) {
+    uiToast("提交生成任务失败：" + e, "error");
+  } finally {
+    _renderSubmitting = false;
+    if (bRender) bRender.disabled = false;
+    if (bEnq) bEnq.disabled = false;
   }
-  state.lastJobStatus = "";
-  state.running = true;
-  state.pollErrCount = 0;
-  state.pollNextTries = 0;
-  updateButtons();
-  pollJob();
 }
 
 async function stopRender(){
@@ -310,7 +328,13 @@ async function stopRender(){
     okText: "确认停止",
   }))) return;
   $("#phase").innerHTML = '<span class="spin"></span>正在停止…';
-  await fetch("/api/cancel", { method:"POST" });
+  try {
+    const res = await fetch("/api/cancel", { method:"POST" });
+    const data = await res.json().catch(() => ({}));
+    if (data.error) uiToast(data.error, "error");
+  } catch(e) {
+    uiToast("发送停止指令失败：" + e, "error");
+  }
   setTimeout(pollJob, 300);
 }
 
@@ -322,6 +346,7 @@ function renderJob(job){
     state.lastJobId = job.id;
     state.lastJobStatus = "";
     state.lastOutsKey = "";
+    state.logClearOffset = 0;
     if (job.status === "starting" || job.status === "running") switchOutTab("log");
   }
   const wasRunning = state.running;
@@ -342,17 +367,30 @@ function renderJob(job){
     $("#progressInfo").textContent = segTag + (state.running ? " · 加载模型中…" : "");
   }
   const modeNames = { ref:"Ref2VA 人物参考 · Pika 6步", i2v:"FL2VA 首帧图生视频 · Turbo 8步", t2v:"FL2VA 文生视频 · Turbo 8步" };
-  $("#jobModel").textContent = (modeNames[job.req.mode] || "") + (job.seg_total > 1 ? " · 逐段续写" : "") + ((job.req && job.req.extend_source) ? " · 接续已有成片" : "");
+  const reqMode = (job.req && job.req.mode) || "";
+  $("#jobModel").textContent = (modeNames[reqMode] || "") + (job.seg_total > 1 ? " · 逐段续写" : "") + ((job.req && job.req.extend_source) ? " · 接续已有成片" : "");
   const err = $("#errBox");
   if (job.status === "error" && job.error) { err.style.display = "block"; err.textContent = "错误：" + job.error; }
   else err.style.display = "none";
   const log = $("#log");
-  const lines = job.log || [];
-  log.innerHTML = lines.map(l => {
-    const bad = /error|failed|out of memory/i.test(l) || l.startsWith("[已停止]");
-    return `<span class="${bad ? "bad" : (l.startsWith("window_step") ? "hi" : "")}">${escapeHtml(l)}</span>`;
-  }).join("\n");
-  log.scrollTop = log.scrollHeight;
+  const allLines = job.log || [];
+  const offset = Math.min(allLines.length, state.logClearOffset || 0);
+  const lines = allLines.slice(offset);
+  const nearBottom = (log.scrollHeight - log.scrollTop - log.clientHeight) < 42;
+  if (lines.length) {
+    const html = lines.map(l => {
+      const bad = /error|failed|out of memory/i.test(l) || l.startsWith("[已停止]");
+      return `<span class="${bad ? "bad" : (l.startsWith("window_step") ? "hi" : "")}">${escapeHtml(l)}</span>`;
+    }).join("\n");
+    if (log.dataset.lastLen !== String(allLines.length) || log.dataset.lastOff !== String(offset)) {
+      log.innerHTML = html;
+      log.dataset.lastLen = String(allLines.length);
+      log.dataset.lastOff = String(offset);
+      if (nearBottom) log.scrollTop = log.scrollHeight;
+    }
+  } else if (offset > 0) {
+    log.textContent = "日志已清空";
+  }
   const outsNow = job.outputs || [];
   const outsKey = outsNow.map(o => o.url).join("|");
   if (outsNow.length && outsKey !== state.lastOutsKey && job.status !== "done" && job.status !== "cancelled" && job.status !== "error") {
@@ -366,7 +404,12 @@ function renderJob(job){
   if (job.status === "done" && job.status !== state.lastJobStatus) {
     const outs = job.outputs || [];
     state.lastOutsKey = outsKey;
-    if (outs.length) {
+    const pEl = $("#player");
+    const isWatching = (typeof playerState !== "undefined" && playerState.theater) || (pEl && pEl.style.display !== "none" && !pEl.paused);
+    if (isWatching) {
+      if (outs.length) renderOutputs(job);
+      uiToast("新视频已生成完成！可在「历史作品」或「生成结果」查看", "ok");
+    } else if (outs.length) {
       showResultPending(outs[0].name, job.stats, outs[0].url, outs[0].label, (job.req && job.req.title) || "");
       renderOutputs(job);
     } else if (job.out_name) {
@@ -387,10 +430,12 @@ function renderJob(job){
 
 async function pollJob(){
   clearTimeout(state.pollTimer);
+  const token = (state.pollToken = (state.pollToken || 0) + 1);
   const wasRunning = state.running;
   try {
     const res = await fetch("/api/job");
     const data = await res.json();
+    if (token !== state.pollToken) return;
     state.pollErrCount = 0;
     renderQueueList(data);
     if (data.job) {
@@ -416,12 +461,14 @@ async function pollJob(){
     }
     state.pollNextTries = 0;
   } catch(e) {
+    if (token !== state.pollToken) return;
     if (wasRunning && (state.pollErrCount || 0) < 10) {
       state.pollErrCount = (state.pollErrCount || 0) + 1;
       state.pollTimer = setTimeout(pollJob, 1500);
       return;
     }
   }
+  if (token !== state.pollToken) return;
   state.running = false;
   updateButtons();
 }

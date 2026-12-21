@@ -30,7 +30,9 @@ def handle_get_poselib_image(handler, path, parsed, qs, body):
 
 def handle_post_poselib_import(handler, path, parsed, qs, body):
     """POST /api/poselib/import"""
-    data = json.loads(body.decode("utf-8") or "{}")
+    data = handler.read_json_dict(body)
+    if data is None:
+        return
     item, err = import_poselib_pose(data.get("id"))
     if err:
         handler.send_json({"error": err}, 404)

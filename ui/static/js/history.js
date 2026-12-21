@@ -77,7 +77,7 @@ function renderHistory(){
   const lj = state.lastJobSnapshot;
   if (lj && lj.seg_total > 1 && Array.isArray(lj.outputs) && lj.outputs.length && !chains.some(c => c.id === lj.id)) {
     const liveSegs = lj.outputs.filter(o => o.index || (o.label && o.label.startsWith("第 "))).map((o, idx) => ({
-      index: o.index || (idx + 1), name: o.name, url: o.url, path: `d:\\tela\\output\\segments\\${lj.id}\\${o.name}`
+      index: o.index || (idx + 1), name: o.name, url: o.url, path: ""
     }));
     if (liveSegs.length) {
       chains.unshift({
@@ -95,23 +95,30 @@ function renderHistory(){
         final_url: "",
         final_path: "",
         source: (lj.req && lj.req.extend_source) || "",
-        dir: `d:\\tela\\output\\segments\\${lj.id}`,
+        dir: "",
         segments: liveSegs,
       });
     }
   }
   if (tab !== "single") chains.forEach(c => entries.push({ type:"chain", ts: c.ts || 0, c }));
-  entries.sort((a, b) => (b.ts || 0) - (a.ts || 0));
-  if (!entries.length) {
-    box.innerHTML = `<div class="hintline">${tab === "chain" ? "暂无逐段续写记录，选择 2 段及以上生成后会归类到这里" : "暂无生成记录"}</div>`;
+  const q = (state.histQuery || "").trim().toLowerCase();
+  const filtered = q ? entries.filter(e => {
+    if (e.type === "single") {
+      return `${e.h.title || ""} ${e.h.name || ""}`.toLowerCase().includes(q);
+    }
+    return `${e.c.title || ""} ${e.c.id || ""} ${e.c.final || ""}`.toLowerCase().includes(q);
+  }) : entries;
+  filtered.sort((a, b) => (b.ts || 0) - (a.ts || 0));
+  if (!filtered.length) {
+    box.innerHTML = `<div class="hintline">${q ? `未找到包含「${escapeHtml(state.histQuery)}」的作品` : (tab === "chain" ? "暂无逐段续写记录，选择 2 段及以上生成后会归类到这里" : "暂无生成记录")}</div>`;
     return;
   }
-  box.innerHTML = entries.map(e => {
+  box.innerHTML = filtered.map(e => {
     if (e.type === "single") {
       const h = e.h;
       const nm = h.title || h.name;
       const sub = `${h.mtime} · ${h.size_mb} MB` + (h.title ? ` · ${escapeHtml(h.name)}` : "");
-      return `<div class="hist-item" data-url="${h.url}" data-name="${escapeHtml(h.name)}" data-title="${escapeHtml(h.title || "")}">
+      return `<div class="hist-item" data-url="${escapeHtml(h.url)}" data-name="${escapeHtml(h.name)}" data-title="${escapeHtml(h.title || "")}">
         <div class="ic">▶</div><div style="min-width:0;flex:1"><div class="nm" title="${escapeHtml(nm)}">${escapeHtml(nm)}</div>
         <div class="sub">${sub}</div></div>
         <div class="hist-btns">
@@ -140,9 +147,9 @@ function renderHistory(){
       ? `<button class="seg-play resume-now" data-id="${escapeHtml(c.id)}" data-title="${escapeHtml(c.title || "")}" title="保留已有 ${doneN} 段，从第 ${Math.min(doneN + 1, planN)} 段继续生成剩余分段">${doneN < planN ? `▶ 继续生成 (${doneN + 1}/${planN})` : "▶ 继续完成拼接"}</button>`
       : "";
     const segBtns = (c.segments || []).map(s =>
-      `<button class="seg-play" data-url="${s.url}" data-name="${escapeHtml(s.name)}" data-label="第 ${s.index} 段" data-title="${escapeHtml(c.title || "")}" title="${escapeHtml(s.path || s.name)}">第 ${s.index} 段</button>`).join("");
+      `<button class="seg-play" data-url="${escapeHtml(s.url)}" data-name="${escapeHtml(s.name)}" data-label="第 ${s.index} 段" data-title="${escapeHtml(c.title || "")}" title="${escapeHtml(s.path || s.name)}">第 ${s.index} 段</button>`).join("");
     const finalBtn = c.final_url
-      ? `<button class="seg-play final" data-url="${c.final_url}" data-name="${escapeHtml(c.final)}" data-label="成片" data-title="${escapeHtml(c.title || "")}" title="${escapeHtml(c.final_path || c.final)}">▶ 播放成片</button>`
+      ? `<button class="seg-play final" data-url="${escapeHtml(c.final_url)}" data-name="${escapeHtml(c.final)}" data-label="成片" data-title="${escapeHtml(c.title || "")}" title="${escapeHtml(c.final_path || c.final)}">▶ 播放成片</button>`
       : (st !== "running" && st !== "queued" && doneN >= 2 ? `<button class="seg-play merge-now" data-id="${escapeHtml(c.id)}">${partial ? `拼接已有 ${doneN} 段` : "拼接成片"}</button>` : "");
     const finalPath = c.final_path
       ? escapeHtml(c.final_path)
@@ -255,16 +262,20 @@ function handleHistoryJobResponse(data){
   pollJob();
 }
 async function notifyNeedPhotos(msg){
-  await uiConfirm({
+  const ok = await uiConfirm({
     title: "需要先选择参考图",
     desc: msg || "该历史记录未保存参考图（或原图已删除），请先在左侧选择参考图后再继续或再生成。",
     note: "提示：新生成的任务会自动记录所用的参考图，之后即可直接一键继续或再生成一份。",
     icon: "🖼",
+    danger: false,
+    tone: "warn",
     okText: "去左侧选图",
     cancelText: "关闭",
   });
-  const side = document.querySelector(".side-scroll");
-  if (side) side.scrollTo({ top: 0, behavior: "smooth" });
+  if (ok) {
+    const side = document.querySelector(".side-scroll");
+    if (side) side.scrollTo({ top: 0, behavior: "smooth" });
+  }
 }
 async function resumeHistoryChain(id, titleHint, btn, opts){
   const oldTxt = btn ? btn.textContent : "";
@@ -613,7 +624,9 @@ async function saveHistoryPromptToLibrary(){
     uiToast("保存到提示词库失败：" + e, "error");
   }
 }
+let _hpReqToken = 0;
 async function openHistoryPromptModal(kind, key, titleHint){
+  const reqToken = ++_hpReqToken;
   _hpData = null;
   _hpSegs = [];
   _hpFilterIdx = 0;
@@ -632,6 +645,7 @@ async function openHistoryPromptModal(kind, key, titleHint){
     const qs = new URLSearchParams({ kind, key });
     const res = await fetch("/api/history/prompt?" + qs.toString());
     const data = await res.json();
+    if (reqToken !== _hpReqToken) return;
     if (data.error) { $("#hpList").innerHTML = `<div class="mgr-empty">${escapeHtml(data.error)}</div>`; return; }
     _hpData = data;
     _hpSegs = (data.segments || []).map(s => ({
@@ -647,6 +661,7 @@ async function openHistoryPromptModal(kind, key, titleHint){
     $("#hpTitle").textContent = `编辑 / 查看提示词 · ${data.title || titleHint || data.key || data.id}`;
     renderHistoryPromptBody();
   } catch(e) {
+    if (reqToken !== _hpReqToken) return;
     $("#hpList").innerHTML = `<div class="mgr-empty">读取失败：${escapeHtml(String(e))}</div>`;
   }
 }

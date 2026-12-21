@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import subprocess
+import threading
 from pathlib import Path
 
 from .config import BASE, EXTEND_SPAN, EXTEND_STEP, FFMPEG, FFPROBE, NO_WINDOW
@@ -39,6 +40,24 @@ def probe_media(path):
 
 
 _FRAMES_CACHE = {}
+_FRAMES_LOCK = threading.Lock()
+
+
+def _terminate_proc(proc):
+    if proc is None:
+        return
+    try:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                           capture_output=True, timeout=15, creationflags=NO_WINDOW)
+        else:
+            proc.kill()
+    except Exception:
+        pass
+    try:
+        proc.wait(timeout=5)
+    except Exception:
+        pass
 
 
 def video_frame_count(path):
@@ -46,17 +65,21 @@ def video_frame_count(path):
         p = Path(path).resolve()
         st = p.stat()
         key = (str(p), st.st_mtime_ns, st.st_size)
-        if key in _FRAMES_CACHE:
-            return _FRAMES_CACHE[key]
+        with _FRAMES_LOCK:
+            if key in _FRAMES_CACHE:
+                return _FRAMES_CACHE[key]
         res = subprocess.run(
             [str(FFPROBE), "-v", "error", "-select_streams", "v:0",
              "-show_entries", "stream=nb_frames", "-of", "csv=p=0", str(p)],
-            capture_output=True, text=True, timeout=30, creationflags=NO_WINDOW,
+            capture_output=True, text=True, timeout=30, env=build_env(), creationflags=NO_WINDOW,
         )
         n = int((res.stdout or "").strip().splitlines()[0])
         if n <= 0:
             raise ValueError
-        _FRAMES_CACHE[key] = n
+        with _FRAMES_LOCK:
+            if len(_FRAMES_CACHE) >= 2000:
+                _FRAMES_CACHE.clear()
+            _FRAMES_CACHE[key] = n
         return n
     except Exception:
         d, _ = probe_media(path)
@@ -93,13 +116,17 @@ def trim_video_frames(src, dst, start, end=None, job=None):
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             creationflags=creationflags,
         )
-        if job:
-            job.proc = proc
+        if job and not job.set_proc(proc):
+            _terminate_proc(proc)
+            return False, "已取消"
         try:
             out, _ = proc.communicate(timeout=600)
+        except subprocess.TimeoutExpired:
+            _terminate_proc(proc)
+            return False, "ffmpeg 裁剪超时"
         finally:
             if job:
-                job.proc = None
+                job.clear_proc()
         if job and job.cancelled:
             return False, "已取消"
         if proc.returncode != 0 or not Path(dst).is_file():
@@ -126,6 +153,8 @@ def valid_span_ceil(raw):
 
 def merge_segments(seg_files, out_file, fade=None, job=None):
     n = len(seg_files)
+    if n == 0:
+        return False, "没有可拼接的分段视频"
     if n == 1:
         shutil.copyfile(seg_files[0], out_file)
         return True, ""
@@ -193,13 +222,17 @@ def merge_segments(seg_files, out_file, fade=None, job=None):
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             creationflags=creationflags,
         )
-        if job:
-            job.proc = proc
+        if job and not job.set_proc(proc):
+            _terminate_proc(proc)
+            return False, "已取消"
         try:
             out, _ = proc.communicate(timeout=3600)
+        except subprocess.TimeoutExpired:
+            _terminate_proc(proc)
+            return False, "ffmpeg 拼接超时"
         finally:
             if job:
-                job.proc = None
+                job.clear_proc()
         if job and job.cancelled:
             return False, "已取消"
         if proc.returncode != 0:

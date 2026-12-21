@@ -5,6 +5,7 @@ import json
 from ..voice_refs import (
     bind_voice,
     delete_voices,
+    find_voices_in_use,
     save_voice_ref,
     voice_library_payload,
 )
@@ -30,7 +31,9 @@ def handle_post_voice_ref_upload(handler, path, parsed, qs, body):
 
 def handle_post_voices_bind(handler, path, parsed, qs, body):
     """POST /api/voices/bind"""
-    data = json.loads(body.decode("utf-8") or "{}")
+    data = handler.read_json_dict(body)
+    if data is None:
+        return
     try:
         payload = bind_voice(data.get("image"), data.get("voice"))
     except ValueError as e:
@@ -42,10 +45,19 @@ def handle_post_voices_bind(handler, path, parsed, qs, body):
 
 def handle_post_voices_delete(handler, path, parsed, qs, body):
     """POST /api/voices/delete"""
-    data = json.loads(body.decode("utf-8") or "{}")
+    data = handler.read_json_dict(body)
+    if data is None:
+        return
     raw = data.get("names")
     if not isinstance(raw, list):
         raw = [data.get("name") or ""]
+    blocked = find_voices_in_use(raw)
+    if blocked:
+        handler.send_json({
+            "error": "以下音色正被运行中或排队中任务的参考图使用，无法删除：" + "、".join(blocked),
+            "in_use": blocked,
+        }, 409)
+        return
     deleted = delete_voices(raw)
     payload = voice_library_payload()
     payload.update({"ok": True, "deleted": deleted})

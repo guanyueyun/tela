@@ -10,42 +10,12 @@ from pathlib import Path
 
 from .. import state
 from ..config import UPLOAD_DIR
-from ..utils import as_text
+from ..utils import as_text, atomic_write_bytes, is_within_dir
 from ..uploads import UPLOADS_META_LOCK, list_uploads, load_uploads_meta, save_uploads_meta, upload_item
 from ..voice_refs import unbind_images
 
 
-def handle_get_uploads(handler, path, parsed, qs, body):
-    """GET /api/uploads"""
-    umeta = load_uploads_meta()
-    handler.send_json({"uploads": list_uploads(), "categories": umeta["categories"], "pinned": umeta["pinned"]})
-
-
-def handle_post_upload(handler, path, parsed, qs, body):
-    """POST /api/upload"""
-    raw_name = (qs.get("name") or ["upload.jpg"])[0]
-    ext = Path(raw_name).suffix.lower()
-    if ext not in (".jpg", ".jpeg", ".png", ".webp", ".bmp"):
-        ext = ".jpg"
-    name = time.strftime("%Y%m%d_%H%M%S") + "_" + uuid.uuid4().hex[:6] + ext
-    target = UPLOAD_DIR / name
-    target.write_bytes(body)
-    st = target.stat()
-    handler.send_json({
-        "name": name,
-        "path": str(target),
-        "url": "/uploads/" + urllib.parse.quote(name),
-        "mtime": time.strftime("%Y-%m-%d %H:%M", time.localtime(st.st_mtime)),
-        "mtime_ms": int(st.st_mtime * 1000),
-    })
-
-
-def handle_post_uploads_delete(handler, path, parsed, qs, body):
-    """POST /api/uploads/delete"""
-    data = json.loads(body.decode("utf-8") or "{}")
-    names = data.get("names")
-    if not isinstance(names, list):
-        names = [data.get("name") or ""]
+def _active_in_use_image_names():
     in_use_names = set()
     with state.CURRENT_LOCK:
         active_jobs = list(state.QUEUE)
@@ -63,6 +33,49 @@ def handle_post_uploads_delete(handler, path, parsed, qs, body):
                 bn = os.path.basename(as_text(p).strip())
                 if bn:
                     in_use_names.add(bn)
+    return in_use_names
+
+
+def handle_get_uploads(handler, path, parsed, qs, body):
+    """GET /api/uploads"""
+    umeta = load_uploads_meta()
+    handler.send_json({"uploads": list_uploads(), "categories": umeta["categories"], "pinned": umeta["pinned"]})
+
+
+def handle_post_upload(handler, path, parsed, qs, body):
+    """POST /api/upload"""
+    if not body:
+        handler.send_json({"error": "图片内容为空"}, 400)
+        return
+    raw_name = (qs.get("name") or ["upload.jpg"])[0]
+    ext = Path(raw_name).suffix.lower()
+    if ext not in (".jpg", ".jpeg", ".png", ".webp", ".bmp"):
+        ext = ".jpg"
+    name = time.strftime("%Y%m%d_%H%M%S") + "_" + uuid.uuid4().hex[:6] + ext
+    target = UPLOAD_DIR / name
+    atomic_write_bytes(target, body)
+    st = target.stat()
+    handler.send_json({
+        "ok": True,
+        "name": name,
+        "path": str(target),
+        "url": "/uploads/" + urllib.parse.quote(name),
+        "mtime": time.strftime("%Y-%m-%d %H:%M", time.localtime(st.st_mtime)),
+        "mtime_ms": int(st.st_mtime * 1000),
+        "size_kb": round(st.st_size / 1024, 1),
+        "cats": [],
+    })
+
+
+def handle_post_uploads_delete(handler, path, parsed, qs, body):
+    """POST /api/uploads/delete"""
+    data = handler.read_json_dict(body)
+    if data is None:
+        return
+    names = data.get("names")
+    if not isinstance(names, list):
+        names = [data.get("name") or ""]
+    in_use_names = _active_in_use_image_names()
     blocked = [os.path.basename(str(raw or "")) for raw in names if os.path.basename(str(raw or "")) in in_use_names]
     if blocked:
         handler.send_json({
@@ -71,29 +84,41 @@ def handle_post_uploads_delete(handler, path, parsed, qs, body):
         }, 409)
         return
     deleted = []
-    root = UPLOAD_DIR.resolve()
-    for raw in names:
-        name = os.path.basename(str(raw or ""))
-        if not name or name in (".", ".."):
-            continue
-        target = (UPLOAD_DIR / name).resolve()
-        if str(target).startswith(str(root) + os.sep) and target.is_file():
-            target.unlink()
-            deleted.append(name)
-    if deleted:
-        with UPLOADS_META_LOCK:
-            meta = load_uploads_meta()
-            for name in deleted:
-                meta["assign"].pop(name, None)
-            save_uploads_meta(meta)
-        unbind_images(deleted)
+    failed = []
+    try:
+        for raw in names:
+            name = os.path.basename(str(raw or ""))
+            if not name or name in (".", ".."):
+                continue
+            target = (UPLOAD_DIR / name).resolve()
+            if is_within_dir(target, UPLOAD_DIR) and target.is_file():
+                try:
+                    target.unlink()
+                    deleted.append(name)
+                except OSError:
+                    failed.append(name)
+    finally:
+        if deleted:
+            with UPLOADS_META_LOCK:
+                meta = load_uploads_meta()
+                for name in deleted:
+                    meta["assign"].pop(name, None)
+                save_uploads_meta(meta)
+            unbind_images(deleted)
     umeta = load_uploads_meta()
-    handler.send_json({"ok": True, "deleted": deleted, "uploads": list_uploads(), "categories": umeta["categories"], "pinned": umeta["pinned"]})
+    res = {"ok": len(failed) == 0, "deleted": deleted, "uploads": list_uploads(), "categories": umeta["categories"], "pinned": umeta["pinned"]}
+    if failed:
+        res["error"] = "以下图片正被系统占用，删除失败：" + "、".join(failed)
+        handler.send_json(res, 409)
+        return
+    handler.send_json(res)
 
 
 def handle_post_uploads_categories(handler, path, parsed, qs, body):
     """POST /api/uploads/categories"""
-    data = json.loads(body.decode("utf-8") or "{}")
+    data = handler.read_json_dict(body)
+    if data is None:
+        return
     raw_cats = data.get("categories")
     if not isinstance(raw_cats, list):
         handler.send_json({"error": "缺少分类列表"}, 400)
@@ -122,7 +147,9 @@ def handle_post_uploads_categories(handler, path, parsed, qs, body):
 
 def handle_post_uploads_categories_assign(handler, path, parsed, qs, body):
     """POST /api/uploads/categories/assign"""
-    data = json.loads(body.decode("utf-8") or "{}")
+    data = handler.read_json_dict(body)
+    if data is None:
+        return
     names = data.get("names") if isinstance(data.get("names"), list) else [data.get("name") or ""]
     has_delta = isinstance(data.get("add"), list) or isinstance(data.get("remove"), list)
     raw_cats = data.get("categories") if isinstance(data.get("categories"), list) else []
@@ -162,10 +189,12 @@ def handle_post_uploads_replace(handler, path, parsed, qs, body):
     if not raw_name:
         handler.send_json({"error": "缺少图片名称"}, 400)
         return
-    root = UPLOAD_DIR.resolve()
     target = (UPLOAD_DIR / raw_name).resolve()
-    if not (str(target).startswith(str(root) + os.sep) and target.is_file()):
+    if not (is_within_dir(target, UPLOAD_DIR) and target.is_file()):
         handler.send_json({"error": "找不到要替换的图片"}, 404)
+        return
+    if raw_name in _active_in_use_image_names():
+        handler.send_json({"error": "该图片正在被运行中或排队中的任务使用，无法替换"}, 409)
         return
     if not body:
         handler.send_json({"error": "图片内容为空"}, 400)
@@ -198,7 +227,7 @@ def handle_post_uploads_replace(handler, path, parsed, qs, body):
                 out_bytes = buf.getvalue()
         except Exception:
             pass
-    target.write_bytes(out_bytes)
+    atomic_write_bytes(target, out_bytes)
     umeta = load_uploads_meta()
     handler.send_json({
         "ok": True,

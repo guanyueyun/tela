@@ -115,8 +115,13 @@ function renderSelected(){
       ? `已选 ${validN} 张` + (missN ? ` · ${missN} 缺失` : "")
       : (missN ? "首帧缺失（待补选）" : "已选 1 张"))
     : "";
-  if (!n) {
-    drop.innerHTML = `<div class="hint" id="dropHint">点击或拖拽上传照片（可多选）<br><b>支持 JPG / PNG / WEBP · 最多 8 张</b></div>`;
+  const cap = maxPhotos();
+  if (state.mode === "t2v") {
+    drop.innerHTML = `<div class="hint" id="dropHint">文生视频模式无需参考图<br><b>直接填写下方提示词即可开始生成</b></div>`;
+  } else if (!n) {
+    const hintTitle = state.mode === "ref" ? "点击或拖拽上传照片（可多选）" : "点击或拖拽上传首帧图片";
+    const hintSub = state.mode === "ref" ? `支持 JPG / PNG / WEBP · 最多 ${cap} 张` : "支持 JPG / PNG / WEBP · 仅 1 张";
+    drop.innerHTML = `<div class="hint" id="dropHint">${hintTitle}<br><b>${hintSub}</b></div>`;
   } else {
     drop.innerHTML = `<div class="drop-list">` + state.photos.map((p, i) => {
       const moveBtns = n > 1 ? `<button type="button" data-act="mv" data-d="-1" data-i="${i}" title="前移" ${i === 0 ? "disabled" : ""}>‹</button><button type="button" data-act="mv" data-d="1" data-i="${i}" title="后移" ${i === n - 1 ? "disabled" : ""}>›</button>` : "";
@@ -146,7 +151,7 @@ function renderSelected(){
           <button type="button" class="danger" data-act="rm" data-i="${i}" title="移除这张参考图">删除</button>
         </div>
       </div>`;
-    }).join("") + `<div class="drop-add" id="dropAdd" title="添加照片">＋</div></div>`;
+    }).join("") + (n < cap ? `<div class="drop-add" id="dropAdd" title="添加照片">＋</div>` : "") + `</div>`;
     drop.querySelectorAll("[data-act='rm']").forEach(btn => {
       btn.onclick = (e) => { e.stopPropagation(); state.photos.splice(parseInt(btn.dataset.i, 10), 1); afterPhotosChanged(); };
     });
@@ -344,7 +349,11 @@ function renderPhotoCatBar(){
   html += `<button type="button" class="cat-chip add" id="btnPhotoNewCat" title="新建自定义分类">＋ 新建分类</button>`;
   bar.innerHTML = html;
   bar.querySelectorAll(".cat-chip[data-cat]").forEach(b => {
-    b.onclick = () => { state.photoCatFilter = b.dataset.cat; renderPhotoGrid(); };
+    b.onclick = () => {
+      state.photoCatFilter = b.dataset.cat;
+      try { localStorage.setItem("tela_photo_cat_v1", state.photoCatFilter); } catch(e) {}
+      renderPhotoGrid();
+    };
     const c = b.dataset.cat;
     if (c && c !== "__none__") b.ondblclick = (e) => { e.preventDefault(); renameCategory(c); };
   });

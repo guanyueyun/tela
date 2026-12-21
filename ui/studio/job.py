@@ -67,6 +67,30 @@ class Job:
         self.gpu_summary = None
         self._gpu_file = None
 
+    def set_proc(self, proc):
+        with self.lock:
+            if self.cancelled or self.status == "cancelled":
+                return False
+            self.proc = proc
+            return True
+
+    def clear_proc(self):
+        with self.lock:
+            self.proc = None
+
+    def mark_cancelled(self, phase="正在停止…"):
+        with self.lock:
+            self.cancelled = True
+            self.status = "cancelled"
+            if phase is not None:
+                self.phase = phase
+            return self.proc
+
+    def mark_running(self):
+        with self.lock:
+            if not self.cancelled and self.status != "cancelled":
+                self.status = "running"
+
     def add_log(self, line):
         line = line.rstrip("\r\n")
         if not line:
@@ -75,7 +99,7 @@ class Job:
             self.log.append(line)
             if len(self.log) > 3000:
                 self.log = self.log[-2000:]
-        self.parse(line)
+            self.parse(line)
 
     def seg_prefix(self):
         return f"第 {self.seg_index}/{self.seg_total} 段 · " if self.seg_total > 1 else ""

@@ -8,7 +8,7 @@ from .utils import atomic_write_text
 
 
 PROMPTS_FILE = UI_DIR / "prompts.json"
-PROMPTS_LOCK = threading.Lock()
+PROMPTS_LOCK = threading.RLock()
 
 
 def _ref_text(scene):
@@ -72,20 +72,18 @@ def _default_prompts():
 
 
 def load_prompts():
-    if not PROMPTS_FILE.exists():
-        items = _default_prompts()
-        save_prompts(items)
-        return items
-    try:
-        data = json.loads(PROMPTS_FILE.read_text(encoding="utf-8"))
-        if not isinstance(data, list):
-            data = _default_prompts()
-        if not any(p.get("id") == "builtin_ref_duo" for p in data):
-            data.append({"id": "builtin_ref_duo", "name": "双人合唱（多人物参考）", "mode": "ref", "text": _ref_duo_text()})
-            save_prompts(data)
-        return data
-    except Exception:
-        return _default_prompts()
+    with PROMPTS_LOCK:
+        if not PROMPTS_FILE.exists():
+            items = _default_prompts()
+            save_prompts(items)
+            return items
+        try:
+            data = json.loads(PROMPTS_FILE.read_text(encoding="utf-8"))
+            if not isinstance(data, list):
+                data = _default_prompts()
+            return data
+        except Exception:
+            return _default_prompts()
 
 
 def save_prompts(items):

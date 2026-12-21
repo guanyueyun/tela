@@ -9,8 +9,9 @@ import urllib.parse
 import uuid
 from pathlib import Path
 
+from . import state
 from .config import UI_DIR, VOICE_DIR
-from .utils import as_text, atomic_write_text
+from .utils import as_text, atomic_write_text, is_within_dir
 
 
 ALLOWED_VOICE_EXTS = {".wav", ".mp3", ".m4a", ".aac", ".flac", ".ogg"}
@@ -111,24 +112,64 @@ def save_voice_ref(raw_name, body):
     return voice_ref_item(target, original_name)
 
 
+def find_voices_in_use(raw_names):
+    want = {os.path.basename(as_text(x).strip()) for x in (raw_names or []) if as_text(x).strip()}
+    if not want:
+        return []
+    in_use_images = set()
+    with state.CURRENT_LOCK:
+        active_jobs = list(state.QUEUE)
+        if state.CURRENT and state.CURRENT.status in ("starting", "running"):
+            active_jobs.append(state.CURRENT)
+        for aj in active_jobs:
+            r = aj.req or {}
+            refs = list(r.get("photos") or [])
+            if r.get("photo"):
+                refs.append(r.get("photo"))
+            for seg in (r.get("segment_photos") or []):
+                if isinstance(seg, list):
+                    refs.extend(seg)
+            for p in refs:
+                bn = os.path.basename(as_text(p).strip())
+                if bn:
+                    in_use_images.add(bn)
+    if not in_use_images:
+        return []
+    with VOICE_META_LOCK:
+        meta = load_voice_meta()
+        blocked = []
+        for img in in_use_images:
+            v = meta["bindings"].get(img)
+            if v and v in want and v not in blocked:
+                blocked.append(v)
+        return blocked
+
+
 def delete_voices(raw_names):
     names = [os.path.basename(as_text(x).strip()) for x in (raw_names or []) if as_text(x).strip()]
     deleted = []
-    root = VOICE_DIR.resolve()
     with VOICE_META_LOCK:
         meta = load_voice_meta()
         for name in names:
             if not name or name in (".", ".."):
                 continue
             target = (VOICE_DIR / name).resolve()
-            if str(target).startswith(str(root) + os.sep) and target.is_file():
+            existed = False
+            if is_within_dir(target, VOICE_DIR) and target.is_file():
                 try:
                     target.unlink()
+                    existed = True
                 except OSError:
                     continue
-            meta["voices"].pop(name, None)
+            if name in meta["voices"]:
+                meta["voices"].pop(name, None)
+                existed = True
+            before_binds = len(meta["bindings"])
             meta["bindings"] = {k: v for k, v in meta["bindings"].items() if v != name}
-            deleted.append(name)
+            if len(meta["bindings"]) != before_binds:
+                existed = True
+            if existed:
+                deleted.append(name)
         save_voice_meta(meta)
     return deleted
 
@@ -244,6 +285,14 @@ def _insert_voice_block(text, heading, block, next_heading, prepend):
     if next_match:
         return text[:next_match.start()] + section + text[next_match.start():]
     return section + text if prepend else text.rstrip() + "\n\n" + section
+
+
+def strip_voice_prompt(prompt_text):
+    """剥离自动注入的 Tela Studio 音色绑定块，还原用户原始提示词。"""
+    text = as_text(prompt_text)
+    text = _strip_voice_block(text, VOICE_DEF_START, VOICE_DEF_END)
+    text = _strip_voice_block(text, VOICE_RET_START, VOICE_RET_END)
+    return text.strip()
 
 
 def apply_voice_prompt(prompt_text, bindings):

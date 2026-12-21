@@ -63,7 +63,8 @@ function renderPhotoPreview(){
   $("#pvTitle").textContent = _pv.title || "参考图预览";
   $("#pvCounter").textContent = `${_pv.index + 1} / ${_pv.list.length}`;
   const img = $("#pvImg");
-  if (img.getAttribute("src") !== item.url) img.src = item.url;
+  const src = typeof imgSrc === "function" ? imgSrc(item) : item.url;
+  if (img.getAttribute("src") !== src) img.src = src;
   img.alt = item.name || "参考图预览";
   const stage = $("#pvStage");
   stage.classList.toggle("zoomed", !!_pv.zoomed);
