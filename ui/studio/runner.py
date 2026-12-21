@@ -6,12 +6,16 @@ import time
 import urllib.parse
 from pathlib import Path
 
-from .config import BASE, EXTEND_SPAN, JOB_DIR, MAX_FRAMES, NO_WINDOW, OUT_DIR, SEG_DIR
+from .config import BASE, EXTEND_SPAN, JOB_DIR, JOB_LOG_DIR, MAX_FRAMES, NO_WINDOW, OUT_DIR, SEG_DIR
+from .logging_setup import get_logger
 from .utils import as_text, build_env, is_within_dir
 from .titles import set_single_title
 from .command import build_cmd
 from .media import locked_span, merge_segments, trim_video_frames, valid_span_ceil, video_frame_count
 from .history import save_job_meta, seg_url, write_manifest
+
+
+log = get_logger("runner")
 
 
 def _kill_proc(proc):
@@ -24,37 +28,92 @@ def _kill_proc(proc):
         else:
             proc.kill()
     except Exception:
-        pass
+        log.exception("结束 tela 进程失败: pid=%s", getattr(proc, "pid", "?"))
+
+
+def _open_job_raw_log(job, header):
+    """把 tela 原始输出逐行追加到 cache/logs/jobs/<job_id>.log，便于事后排查。"""
+    try:
+        JOB_LOG_DIR.mkdir(parents=True, exist_ok=True)
+        f = open(JOB_LOG_DIR / f"{job.id}.log", "a", encoding="utf-8", errors="replace")
+        f.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} {header} =====\n")
+        f.flush()
+        return f
+    except OSError:
+        log.exception("打开任务原始日志文件失败: job=%s", job.id)
+        return None
 
 
 def _run_tela(job, cmd):
     if job.cancelled:
+        log.warning("任务已取消，跳过启动 tela: job=%s", job.id)
         return -1
     job.add_log("$ " + " ".join(cmd))
+    log.info("启动 tela 进程: job=%s cmd=%s", job.id, " ".join(cmd))
     creationflags = 0x08000000 if os.name == "nt" else 0
-    proc = subprocess.Popen(
-        cmd, cwd=str(BASE), env=build_env(),
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-        creationflags=creationflags,
-    )
+    try:
+        proc = subprocess.Popen(
+            cmd, cwd=str(BASE), env=build_env(),
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            creationflags=creationflags,
+        )
+    except Exception:
+        log.exception("启动 tela 进程失败: job=%s cmd=%s", job.id, " ".join(cmd))
+        raise
     if not job.set_proc(proc):
         _kill_proc(proc)
         try:
             proc.wait(timeout=5)
         except Exception:
             pass
+        log.warning("tela 进程已启动但任务处于取消状态，已结束该进程: job=%s pid=%s", job.id, proc.pid)
         return -1
+    raw_log = _open_job_raw_log(job, f"job={job.id} pid={proc.pid}\n$ {' '.join(cmd)}")
+    t0 = time.time()
     try:
         for raw in iter(proc.stdout.readline, b""):
-            job.add_log(raw.decode("utf-8", errors="replace"))
-        return proc.wait()
+            line = raw.decode("utf-8", errors="replace")
+            job.add_log(line)
+            if raw_log is not None:
+                try:
+                    raw_log.write(line if line.endswith("\n") else line + "\n")
+                except OSError:
+                    pass
+        code = proc.wait()
+        elapsed = time.time() - t0
+        if job.cancelled or job.status == "cancelled":
+            log.warning("tela 进程结束（任务已取消）: job=%s pid=%s 退出码=%s 耗时=%.1fs", job.id, proc.pid, code, elapsed)
+        elif code != 0:
+            log.error("tela 进程异常退出: job=%s pid=%s 退出码=%s 耗时=%.1fs", job.id, proc.pid, code, elapsed)
+        else:
+            log.info("tela 进程正常结束: job=%s pid=%s 耗时=%.1fs", job.id, proc.pid, elapsed)
+        if raw_log is not None:
+            try:
+                raw_log.write(f"===== {time.strftime('%Y-%m-%d %H:%M:%S')} 退出码 {code} 耗时 {elapsed:.1f}s =====\n")
+                raw_log.flush()
+            except OSError:
+                pass
+        return code
     finally:
         job.clear_proc()
+        if raw_log is not None:
+            try:
+                raw_log.close()
+            except OSError:
+                pass
 
 
 def execute_job(job):
     req = job.req
     total = job.seg_total
+    log.info(
+        "任务开始: job=%s mode=%s frames=%d segs=%d merge=%s chain_continue=%s resume_from=%d "
+        "extend_source=%s title=%s prompt_chars=%d segment_prompts=%d photos=%d segment_photos=%d",
+        job.id, req.get("mode"), job.frames, total, job.merge, job.chain_continue, job.resume_from,
+        req.get("extend_source") or "-", job.title or "-",
+        len(as_text(req.get("prompt", ""))), len(req.get("segment_prompts") or []),
+        len(req.get("photos") or []), len(req.get("segment_photos") or []),
+    )
     ext_path = None
     raw_src = as_text(req.get("extend_source") or "").strip()
     if raw_src:
@@ -66,12 +125,14 @@ def execute_job(job):
             job.error = "续写源无效：需选择输出目录中已存在的 .mp4 文件"
             job.phase = "参数错误"
             job.ended = time.time()
+            log.error("任务参数错误: job=%s error=%s extend_source=%s", job.id, job.error, raw_src)
             return
     if ext_path and total > 1:
         job.status = "error"
         job.error = "已选择续写源时请使用单段（段数选 1）；多段逐段续写请先清空续写源"
         job.phase = "参数错误"
         job.ended = time.time()
+        log.error("任务参数错误: job=%s error=%s extend_source=%s total=%d", job.id, job.error, ext_path, total)
         return
     if ((total > 1 and job.chain_continue) or ext_path) and job.frames <= EXTEND_SPAN:
         job.status = "error"
@@ -79,6 +140,7 @@ def execute_job(job):
         job.error = f"{prefix}每段帧数大于 {EXTEND_SPAN}（推荐至少 56 帧，约 2.4 秒）"
         job.phase = "参数错误"
         job.ended = time.time()
+        log.error("任务参数错误: job=%s error=%s frames=%d", job.id, job.error, job.frames)
         return
     if total > 1 and job.chain_continue:
         gen_frames = ((job.frames + 16) // 17) * 17
@@ -87,6 +149,7 @@ def execute_job(job):
             job.error = f"段间续写每段最多 {MAX_FRAMES - EXTEND_SPAN} 帧（需预留 {EXTEND_SPAN} 帧衔接画面，总长不超过 {MAX_FRAMES} 帧）"
             job.phase = "参数错误"
             job.ended = time.time()
+            log.error("任务参数错误: job=%s error=%s frames=%d gen_frames=%d", job.id, job.error, job.frames, gen_frames)
             return
     out_name = f"render_{job.id}.mp4"
     out_file = OUT_DIR / out_name
@@ -106,6 +169,7 @@ def execute_job(job):
                     job.error = f"续写源视频不足 {EXTEND_SPAN} 帧，无法续写"
                     job.phase = "参数错误"
                     job.ended = time.time()
+                    log.error("任务参数错误: job=%s error=%s extend_source=%s", job.id, job.error, ext_path)
                     return
                 target = valid_span_ceil(lock + job.frames)
                 if target > MAX_FRAMES:
@@ -113,6 +177,7 @@ def execute_job(job):
                     job.error = f"续写源需锁定 {lock} 帧 + 新生成 {job.frames} 帧，超出总长上限 {MAX_FRAMES} 帧（约 {MAX_FRAMES/24:.1f} 秒），请减少新增帧数"
                     job.phase = "参数错误"
                     job.ended = time.time()
+                    log.error("任务参数错误: job=%s error=%s lock=%d target=%d", job.id, job.error, lock, target)
                     return
                 job.add_log(
                     f"===== 续写源：{ext_path}（锁定原片前 {lock} 帧 ≈ {lock/24:.2f} 秒，"
@@ -128,6 +193,7 @@ def execute_job(job):
             if job.cancelled or job.status == "cancelled":
                 job.status = "cancelled"
                 job.phase = "已取消"
+                log.warning("任务已取消: job=%s 耗时=%.1fs error=%s", job.id, job.ended - job.started, job.error)
             elif code == 0 and out_file.exists():
                 job.status = "done"
                 job.percent = 100.0
@@ -139,11 +205,15 @@ def execute_job(job):
                     "name": out_file.name,
                     "url": "/files/" + urllib.parse.quote(out_file.name),
                 }]
+                log.info("任务完成: job=%s 输出=%s 总耗时=%.1fs", job.id, out_file, job.ended - job.started)
             else:
                 job.status = "error"
                 job.phase = "失败"
                 if not job.error:
                     job.error = f"tela 退出码 {code}"
+                log.error("任务失败: job=%s 退出码=%s 输出存在=%s 大小=%s error=%s 耗时=%.1fs",
+                          job.id, code, out_file.exists(),
+                          out_file.stat().st_size if out_file.exists() else 0, job.error, job.ended - job.started)
             return
 
         seg_dir = SEG_DIR / job.id
@@ -208,6 +278,9 @@ def execute_job(job):
             seg_photo_paths = []
             if i - 1 < len(seg_photos_raw) and isinstance(seg_photos_raw[i - 1], list):
                 seg_photo_paths = [as_text(p).strip() for p in seg_photos_raw[i - 1] if as_text(p).strip()]
+            log.info("分段开始: job=%s 第 %d/%d 段 frames=%d prompt_chars=%d 单独参考图=%d prev=%s",
+                     job.id, i, total, job.frames, len(text), len(seg_photo_paths),
+                     prev.name if prev else "-")
             seg_out = seg_dir / f"seg_{i:02d}.mp4"
             seg_tmp = seg_dir / f"seg_{i:02d}.tmp.mp4"
             try:
@@ -223,6 +296,8 @@ def execute_job(job):
                     job.status = "error"
                     job.phase = f"第 {i}/{total} 段失败"
                     job.error = f"上一段不足 {span} 帧，无法继续续写"
+                    log.error("分段失败: job=%s 第 %d/%d 段 error=%s prev_frames=%d",
+                              job.id, i, total, job.error, prev_frames)
                     break
                 tail_clip = work_dir / f"tail_{i:02d}.mp4"
                 ok, msg = trim_video_frames(prev, tail_clip, prev_frames - span, job=job)
@@ -232,6 +307,7 @@ def execute_job(job):
                     job.status = "error"
                     job.phase = f"第 {i}/{total} 段失败"
                     job.error = "截取上一段末尾画面失败：" + (msg or "ffmpeg 出错")
+                    log.error("分段失败: job=%s 第 %d/%d 段 error=%s", job.id, i, total, job.error)
                     break
                 run_out = work_dir / f"seg_{i:02d}_raw.mp4"
                 # tela 使用 --extend 时新生成帧数按 17 帧对齐，向上取整后再裁掉多余尾部以保持每段长度一致
@@ -278,6 +354,9 @@ def execute_job(job):
                 job.status = "error"
                 job.phase = f"第 {i}/{total} 段失败"
                 job.error = job.error or f"tela 退出码 {code}"
+                log.error("分段失败: job=%s 第 %d/%d 段 退出码=%s 输出存在=%s 大小=%s error=%s",
+                          job.id, i, total, code, run_out.exists(),
+                          run_out.stat().st_size if run_out.exists() else 0, job.error)
                 break
             if span:
                 ok, msg = trim_video_frames(run_out, seg_tmp, span, span + job.frames, job=job)
@@ -299,6 +378,7 @@ def execute_job(job):
                     job.status = "error"
                     job.phase = f"第 {i}/{total} 段失败"
                     job.error = "裁掉重复前缀失败：" + (msg or "ffmpeg 出错")
+                    log.error("分段失败: job=%s 第 %d/%d 段 error=%s", job.id, i, total, job.error)
                     break
             os.replace(seg_tmp, seg_out)
             seg_files.append(seg_out)
@@ -310,6 +390,8 @@ def execute_job(job):
                 "url": seg_url(job.id, seg_out.name),
             })
             write_manifest(job, seg_dir, "running", seg_files)
+            log.info("分段完成: job=%s 第 %d/%d 段 文件=%s 大小=%s",
+                     job.id, i, total, seg_out, seg_out.stat().st_size if seg_out.exists() else 0)
         finally:
             try:
                 if work_dir.is_dir() and not any(work_dir.iterdir()):
@@ -321,10 +403,14 @@ def execute_job(job):
             write_manifest(job, seg_dir, "cancelled", seg_files)
             job.phase = "已取消"
             job.ended = time.time()
+            log.warning("任务已取消: job=%s 已完成分段=%d/%d 耗时=%.1fs",
+                        job.id, len(seg_files), total, job.ended - job.started)
             return
         if job.status == "error":
             write_manifest(job, seg_dir, "error", seg_files)
             job.ended = time.time()
+            log.error("任务失败: job=%s 已完成分段=%d/%d error=%s 耗时=%.1fs",
+                      job.id, len(seg_files), total, job.error, job.ended - job.started)
             return
 
         seg_outputs = [{
@@ -344,6 +430,8 @@ def execute_job(job):
             job.ended = time.time()
             job.add_log(f"===== 全部 {len(seg_files)} 段已单独输出到 {seg_dir}（未拼接） =====")
             write_manifest(job, seg_dir, "done", seg_files)
+            log.info("任务完成（仅分段未拼接）: job=%s 分段=%d 目录=%s 总耗时=%.1fs",
+                     job.id, len(seg_files), seg_dir, job.ended - job.started)
             return
 
         job.phase = f"顺序拼接 {total} 段视频…"
@@ -365,6 +453,7 @@ def execute_job(job):
             job.status = "cancelled"
             write_manifest(job, seg_dir, "cancelled", seg_files)
             job.phase = "已取消"
+            log.warning("任务已取消: job=%s 正在拼接时被停止 耗时=%.1fs", job.id, job.ended - job.started)
         elif ok and merge_tmp.exists() and merge_tmp.stat().st_size > 0:
             os.replace(merge_tmp, out_file)
             job.status = "done"
@@ -376,6 +465,8 @@ def execute_job(job):
                 "url": "/files/" + urllib.parse.quote(out_name),
             }] + seg_outputs
             write_manifest(job, seg_dir, "done", seg_files)
+            log.info("任务完成: job=%s 成片=%s 分段=%d 总耗时=%.1fs",
+                     job.id, out_file, len(seg_files), job.ended - job.started)
         else:
             try:
                 merge_tmp.unlink(missing_ok=True)
@@ -385,13 +476,16 @@ def execute_job(job):
             job.status = "error"
             job.phase = "拼接失败"
             job.error = msg or "ffmpeg 拼接失败"
+            log.error("分段拼接失败: job=%s error=%s 分段=%d 耗时=%.1fs",
+                      job.id, job.error, len(seg_files), job.ended - job.started)
     except Exception as e:
         job.status = "error"
         job.error = str(e)
         job.ended = time.time()
         job.phase = "失败"
+        log.exception("任务执行异常: job=%s error=%s", job.id, e)
         if total > 1 and seg_dir is not None and seg_dir.is_dir():
             try:
                 write_manifest(job, seg_dir, "error", seg_files)
             except Exception:
-                pass
+                log.exception("写入失败清单异常: job=%s", job.id)

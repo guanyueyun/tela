@@ -30,6 +30,8 @@ TRASH_FILE = UI_DIR / "trash.json"
 POSELIB_DIR = Path(os.environ.get("TELA_POSELIB_DIR", r"D:\AI\姿态库"))
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 GPU_LOG_DIR = BASE / "cache" / "gpu"
+LOG_DIR = BASE / "cache" / "logs"
+JOB_LOG_DIR = LOG_DIR / "jobs"
 GPU_SAMPLE_INTERVAL = 2.0
 GPU_SMI = shutil.which("nvidia-smi") or "nvidia-smi"
 GPU_QUERY = (
@@ -43,5 +45,5 @@ GPU_CSV_HEADER = [
 ]
 
 
-for d in (OUT_DIR, UPLOAD_DIR, VOICE_DIR, JOB_DIR, GPU_LOG_DIR):
+for d in (OUT_DIR, UPLOAD_DIR, VOICE_DIR, JOB_DIR, GPU_LOG_DIR, LOG_DIR, JOB_LOG_DIR):
     d.mkdir(parents=True, exist_ok=True)

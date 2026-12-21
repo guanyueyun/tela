@@ -21,6 +21,7 @@
     importer        JSON 提示词导入
     doctor          环境检测
     http_handler    HTTP 请求处理（只负责分发）
+    logging_setup   运行日志与错误日志配置
     routes/         各业务接口实现
     app             服务启动入口
 """

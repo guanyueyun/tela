@@ -9,6 +9,7 @@ import urllib.error
 import urllib.request
 
 from .config import UI_DIR
+from .logging_setup import get_logger
 from .utils import as_text, atomic_write_text
 from .voice_refs import strip_voice_prompt
 from .ai_h3_rules import (
@@ -27,6 +28,7 @@ from .ai_ref_library import (
 )
 
 
+log = get_logger("ai")
 AI_CONFIG_FILE = UI_DIR / "ai_config.json"
 AI_CONFIG_LOCK = threading.Lock()
 DEFAULT_AI_BASE_URL = "https://api.initapi.ai/v1"
@@ -112,6 +114,8 @@ def save_ai_config(data):
         cfg = {"base_url": base_url, "api_key": api_key, "model": model, "ref_dirs": ref_dirs}
         AI_CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
         atomic_write_text(AI_CONFIG_FILE, json.dumps(cfg, ensure_ascii=False, indent=2) + "\n")
+        log.info("AI 模型配置已保存: base_url=%s model=%s api_key=%s ref_dirs=%s",
+                 base_url, model, _mask_key(api_key) or "未设置", ref_dirs)
     return ai_status()
 
 
@@ -341,81 +345,129 @@ def _chat_completion(cfg, system, user, max_tokens=4096):
         "Authorization": "Bearer " + cfg["api_key"],
         "User-Agent": AI_USER_AGENT,
     }
+    log.info("AI 接口请求: model=%s url=%s max_tokens=%d system_chars=%d user_chars=%d payload_bytes=%d",
+             cfg["model"], url, max_tokens, len(system), len(user), len(body_bytes))
     raw = None
     last_err = ""
     for attempt in range(3):
         req = urllib.request.Request(url, data=body_bytes, headers=headers, method="POST")
+        t_attempt = time.time()
         try:
             with urllib.request.urlopen(req, timeout=180) as resp:
                 raw = resp.read().decode("utf-8", "replace")
+                http_code = resp.status
+            log.info("AI 接口响应: HTTP %s attempt=%d/%d 耗时=%.2fs 响应字符=%d",
+                     http_code, attempt + 1, 3, time.time() - t_attempt, len(raw))
             break
         except urllib.error.HTTPError as e:
+            elapsed = time.time() - t_attempt
             detail = ""
             try:
-                detail = e.read().decode("utf-8", "replace")[:300]
+                detail = e.read().decode("utf-8", "replace")[:2000]
             except Exception:
                 pass
             msg = f"AI 接口返回错误（HTTP {e.code}）：{detail or e.reason}"
-            if (e.code >= 500 or e.code == 429) and attempt < 2:
+            retryable = e.code >= 500 or e.code == 429
+            if retryable and attempt < 2:
                 last_err = msg
+                log.warning("AI 接口临时错误: attempt=%d/3 HTTP %s 耗时=%.2fs model=%s url=%s detail=%s；%.1fs 后重试",
+                            attempt + 1, e.code, elapsed, cfg["model"], url,
+                            " ".join(detail.split())[:800], 1.5 * (attempt + 1))
                 time.sleep(1.5 * (attempt + 1))
                 continue
+            log.error("AI 接口返回错误: attempt=%d/3 HTTP %s 耗时=%.2fs model=%s url=%s detail=%s",
+                      attempt + 1, e.code, elapsed, cfg["model"], url, " ".join(detail.split())[:1500])
             raise RuntimeError(msg)
         except Exception as e:
+            elapsed = time.time() - t_attempt
             last_err = f"AI 接口请求失败：{e}"
             if attempt < 2:
+                log.warning("AI 接口请求异常: attempt=%d/3 耗时=%.2fs model=%s url=%s %s: %s；%.1fs 后重试",
+                            attempt + 1, elapsed, cfg["model"], url, type(e).__name__, e,
+                            1.5 * (attempt + 1), exc_info=True)
                 time.sleep(1.5 * (attempt + 1))
                 continue
+            log.error("AI 接口请求最终失败: attempt=%d/3 耗时=%.2fs model=%s url=%s %s: %s",
+                      attempt + 1, elapsed, cfg["model"], url, type(e).__name__, e, exc_info=True)
             raise RuntimeError(last_err)
     if raw is None:
+        log.error("AI 接口请求失败（无响应）: model=%s url=%s error=%s", cfg["model"], url, last_err)
         raise RuntimeError(last_err or "AI 接口请求失败")
     try:
         obj = json.loads(raw)
         choice = obj["choices"][0]
         content = choice["message"]["content"]
         finish_reason = as_text(choice.get("finish_reason") or "").strip().lower()
+        usage = obj.get("usage") or {}
         if isinstance(content, list):
             content = "".join(part.get("text", "") for part in content if isinstance(part, dict))
-    except Exception:
+    except Exception as e:
+        log.error("AI 接口返回格式异常: %s: %s；响应前 800 字符=%s", type(e).__name__, e,
+                  " ".join(raw[:800].split()), exc_info=True)
         raise RuntimeError("AI 接口返回格式异常")
     text = as_text(content).strip()
     text = re.sub(r"^```[a-zA-Z]*\s*\n", "", text)
     text = re.sub(r"\n```\s*$", "", text).strip()
     if not text:
+        log.error("AI 返回内容为空: finish_reason=%s usage=%s 响应前 800 字符=%s",
+                  finish_reason or "-", usage, " ".join(raw[:800].split()))
         raise RuntimeError("AI 返回内容为空，请重试")
+    log.info("AI 回复解析完成: chars=%d finish_reason=%s truncated=%s usage=%s",
+             len(text), finish_reason or "-", finish_reason == "length", usage)
     return text, (finish_reason == "length")
 
 
 def generate_ai_prompt(data):
-    cfg, mode, frames, segs, global_instruction, chain_continue, target = _resolve_request_context(data)
-    if target == "global":
-        raise ValueError("目标分段不正确")
-    if not global_instruction and not any(s["instruction"] or s["existing"] for s in segs):
-        raise ValueError("请填写整体描述，或至少配置一个分段的描述/现有提示词")
+    t0 = time.time()
+    try:
+        cfg, mode, frames, segs, global_instruction, chain_continue, target = _resolve_request_context(data)
+        if target == "global":
+            raise ValueError("目标分段不正确")
+        if not global_instruction and not any(s["instruction"] or s["existing"] for s in segs):
+            raise ValueError("请填写整体描述，或至少配置一个分段的描述/现有提示词")
+    except Exception as e:
+        log.warning("AI 生成提示词请求被拒绝（参数/配置）: %s", e)
+        raise
     style_preset = normalize_style_preset(data.get("style_preset"))
     use_ref_lib = bool(data.get("use_ref_lib", True))
-    ref_info = {"text": "", "sources": [], "chars": 0}
-    if use_ref_lib and cfg.get("ref_dirs"):
-        query_parts = [global_instruction] + [s["instruction"] for s in segs if s["instruction"]]
-        ref_info = retrieve_reference_context(
-            cfg["ref_dirs"],
-            mode,
-            "\n".join(query_parts),
-            use_docs=True,
-            use_few_shot=True,
-        )
-    system = build_system_prompt(mode, frames, len(segs), target, chain_continue, style_preset=style_preset)
-    user = build_user_message(
-        global_instruction, mode, frames, segs, target, chain_continue, ref_context=ref_info["text"]
+    log.info(
+        "AI 生成提示词开始: model=%s mode=%s frames=%d segs=%d target=%s chain_continue=%s style=%s ref_lib=%s global_chars=%d seg_instr_chars=%s",
+        cfg["model"], mode, frames, len(segs), target, chain_continue, style_preset, use_ref_lib,
+        len(global_instruction), [len(s["instruction"]) for s in segs],
     )
-    max_toks = min(16384, max(4096, len(segs) * 1400)) if (target == "all" and len(segs) > 1) else 4096
-    text, truncated = _chat_completion(cfg, system, user, max_toks)
-    text = strip_voice_prompt(text)
-    if target == "all":
-        text = normalize_ai_output(text, len(segs))
-    else:
-        text = _strip_leading_segment_marker(text)
-    warnings = validate_h3_output(text, mode, frames, segs, target, truncated=truncated)
+    try:
+        ref_info = {"text": "", "sources": [], "chars": 0}
+        if use_ref_lib and cfg.get("ref_dirs"):
+            query_parts = [global_instruction] + [s["instruction"] for s in segs if s["instruction"]]
+            ref_info = retrieve_reference_context(
+                cfg["ref_dirs"],
+                mode,
+                "\n".join(query_parts),
+                use_docs=True,
+                use_few_shot=True,
+            )
+        system = build_system_prompt(mode, frames, len(segs), target, chain_continue, style_preset=style_preset)
+        user = build_user_message(
+            global_instruction, mode, frames, segs, target, chain_continue, ref_context=ref_info["text"]
+        )
+        max_toks = min(16384, max(4096, len(segs) * 1400)) if (target == "all" and len(segs) > 1) else 4096
+        log.info("AI 提示词上下文就绪: system_chars=%d user_chars=%d max_tokens=%d ref_sources=%d ref_chars=%d",
+                 len(system), len(user), max_toks, len(ref_info["sources"]), ref_info["chars"])
+        text, truncated = _chat_completion(cfg, system, user, max_toks)
+        text = strip_voice_prompt(text)
+        if target == "all":
+            text = normalize_ai_output(text, len(segs))
+        else:
+            text = _strip_leading_segment_marker(text)
+        warnings = validate_h3_output(text, mode, frames, segs, target, truncated=truncated)
+    except Exception as e:
+        log.error("AI 生成提示词失败: 耗时=%.2fs model=%s mode=%s segs=%d target=%s error=%s",
+                  time.time() - t0, cfg["model"], mode, len(segs), target, e, exc_info=True)
+        raise
+    for w in warnings:
+        log.warning("H3 规范校验提醒: %s", w)
+    log.info("AI 生成提示词完成: 耗时=%.2fs chars=%d warnings=%d truncated=%s ref_sources=%s",
+             time.time() - t0, len(text), len(warnings), truncated, ref_info["sources"])
     return {
         "prompt": text,
         "model": cfg["model"],
@@ -575,28 +627,48 @@ def _parse_descriptions(text, segs, target):
 
 
 def generate_ai_descriptions(data):
-    cfg, mode, frames, segs, global_instruction, chain_continue, target = _resolve_request_context(data)
-    if not global_instruction and not any(s["instruction"] or s["existing"] for s in segs):
-        if target == "global":
-            raise ValueError("请先填写任一分段描述或现有提示词，再生成整体描述")
-        raise ValueError("请先填写整体描述，或至少填写某一段的描述/现有提示词")
+    t0 = time.time()
+    try:
+        cfg, mode, frames, segs, global_instruction, chain_continue, target = _resolve_request_context(data)
+        if not global_instruction and not any(s["instruction"] or s["existing"] for s in segs):
+            if target == "global":
+                raise ValueError("请先填写任一分段描述或现有提示词，再生成整体描述")
+            raise ValueError("请先填写整体描述，或至少填写某一段的描述/现有提示词")
+    except Exception as e:
+        log.warning("AI 生成描述请求被拒绝（参数/配置）: %s", e)
+        raise
     use_ref_lib = bool(data.get("use_ref_lib", True))
-    ref_info = {"text": "", "sources": [], "chars": 0}
-    if use_ref_lib and cfg.get("ref_dirs"):
-        query_parts = [global_instruction] + [s["instruction"] for s in segs if s["instruction"]]
-        ref_info = retrieve_reference_context(
-            cfg["ref_dirs"],
-            mode,
-            "\n".join(query_parts),
-            use_docs=True,
-            use_few_shot=False,
-        )
-    system = build_describe_system_prompt(mode, frames, len(segs), target, chain_continue)
-    user = build_describe_user_message(global_instruction, mode, frames, segs, target, chain_continue)
-    if ref_info["text"]:
-        user += "\n\n---\n" + ref_info["text"]
-    text, _truncated = _chat_completion(cfg, system, user, 4096)
-    descriptions = _parse_descriptions(text, segs, target)
+    log.info("AI 生成描述开始: model=%s mode=%s frames=%d segs=%d target=%s chain_continue=%s ref_lib=%s global_chars=%d",
+             cfg["model"], mode, frames, len(segs), target, chain_continue, use_ref_lib, len(global_instruction))
+    try:
+        ref_info = {"text": "", "sources": [], "chars": 0}
+        if use_ref_lib and cfg.get("ref_dirs"):
+            query_parts = [global_instruction] + [s["instruction"] for s in segs if s["instruction"]]
+            ref_info = retrieve_reference_context(
+                cfg["ref_dirs"],
+                mode,
+                "\n".join(query_parts),
+                use_docs=True,
+                use_few_shot=False,
+            )
+        system = build_describe_system_prompt(mode, frames, len(segs), target, chain_continue)
+        user = build_describe_user_message(global_instruction, mode, frames, segs, target, chain_continue)
+        if ref_info["text"]:
+            user += "\n\n---\n" + ref_info["text"]
+        log.info("AI 描述上下文就绪: system_chars=%d user_chars=%d ref_sources=%d ref_chars=%d",
+                 len(system), len(user), len(ref_info["sources"]), ref_info["chars"])
+        text, _truncated = _chat_completion(cfg, system, user, 4096)
+        try:
+            descriptions = _parse_descriptions(text, segs, target)
+        except Exception:
+            log.error("AI 分段描述解析失败: model=%s target=%s 返回内容前 800 字符=%s",
+                      cfg["model"], target, " ".join(text[:800].split()), exc_info=True)
+            raise
+    except Exception as e:
+        log.error("AI 生成描述失败: 耗时=%.2fs model=%s mode=%s segs=%d target=%s error=%s",
+                  time.time() - t0, cfg["model"], mode, len(segs), target, e, exc_info=True)
+        raise
+    log.info("AI 生成描述完成: 耗时=%.2fs 段数=%d", time.time() - t0, len(descriptions))
     return {
         "descriptions": descriptions,
         "model": cfg["model"],

@@ -3,20 +3,68 @@
 import http.server
 import json
 import re
+import time
 import urllib.parse
 from pathlib import Path
 
 from . import routes
+from .logging_setup import get_logger
 
 
 MAX_BODY_BYTES = 128 * 1024 * 1024
+log = get_logger("http")
+_QUIET_GET_PATHS = {"/api/job", "/api/ping", "/api/state"}
+_SECRET_RE = re.compile(r'("(?:api_key|key|password|token)"\s*:\s*")[^"]*(")', re.I)
+
+
+def _body_preview(body, content_type=""):
+    """请求体摘要（脱敏并截断，二进制只记录大小）。"""
+    if not body:
+        return ""
+    ctype = (content_type or "").lower()
+    head = body.lstrip()[:1]
+    if "json" in ctype or head in (b"{", b"["):
+        text = body[:8192].decode("utf-8", "replace")
+        text = _SECRET_RE.sub(r"\1***\2", text)
+        text = " ".join(text.split())
+        return text[:500] + ("…" if len(text) > 500 else "")
+    return f"<{len(body)} bytes>"
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
+    def send_response(self, code, message=None):
+        self._resp_status = code
+        super().send_response(code, message)
+
     def log_message(self, fmt, *args):
         pass
+
+    def _log_access(self, method, path, query, body, start):
+        ms = (time.perf_counter() - start) * 1000.0
+        status = getattr(self, "_resp_status", 0) or 0
+        err = getattr(self, "_last_error", "") or ""
+        if path.startswith("/api/"):
+            if status >= 500:
+                lvl = log.error
+            elif status >= 400:
+                lvl = log.warning
+            elif method == "GET" and path in _QUIET_GET_PATHS:
+                lvl = log.debug
+            else:
+                lvl = log.info
+            q = ("?" + query) if query else ""
+            extra = ""
+            if body:
+                extra += " body=" + _body_preview(body, self.headers.get("Content-Type", ""))
+            if err:
+                extra += " error=" + " ".join(str(err).split())[:800]
+            lvl("%s %s%s -> %s %.1fms%s", method, path, q, status, ms, extra)
+        elif status >= 400:
+            log.warning("%s %s -> %s %.1fms", method, path, status, ms)
+        else:
+            log.debug("%s %s -> %s %.1fms", method, path, status, ms)
 
     def read_json_dict(self, body):
         try:
@@ -31,6 +79,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return data
 
     def send_json(self, obj, code=200):
+        if code >= 400 and isinstance(obj, dict):
+            self._last_error = str(obj.get("error") or "")
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -130,6 +180,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
         path = urllib.parse.unquote(parsed.path)
+        start = time.perf_counter()
+        self._resp_status = 0
+        self._last_error = ""
         try:
             fn = routes.find_get(path)
             if fn is None:
@@ -140,22 +193,36 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return
             fn(self, path, parsed, urllib.parse.parse_qs(parsed.query), b"")
         except Exception as e:
-            self.send_json({"error": str(e)}, 500)
+            self._last_error = str(e)
+            log.exception("处理 GET 异常: %s%s（客户端=%s）", path,
+                          ("?" + parsed.query) if parsed.query else "", self.client_address[0])
+            try:
+                self.send_json({"error": str(e)}, 500)
+            except Exception:
+                log.exception("发送 GET 500 响应失败: %s", path)
+        finally:
+            self._log_access("GET", path, parsed.query, b"", start)
 
     def do_POST(self):
         parsed = urllib.parse.urlparse(self.path)
         path = urllib.parse.unquote(parsed.path)
         qs = urllib.parse.parse_qs(parsed.query)
+        start = time.perf_counter()
+        self._resp_status = 0
+        self._last_error = ""
         raw_len = self.headers.get("Content-Length", "0") or "0"
         try:
             length = int(raw_len)
         except ValueError:
+            log.warning("POST %s 无效的 Content-Length: %r", path, raw_len)
             self.send_json({"error": "无效的 Content-Length"}, 400)
             return
         if length < 0:
+            log.warning("POST %s 无效的 Content-Length: %d", path, length)
             self.send_json({"error": "无效的 Content-Length"}, 400)
             return
         if length > MAX_BODY_BYTES:
+            log.warning("POST %s 请求体过大: %d bytes", path, length)
             self.send_json({"error": f"请求体过大（上限 {MAX_BODY_BYTES // (1024 * 1024)} MB）"}, 413)
             return
         body = self.rfile.read(length) if length else b""
@@ -169,4 +236,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return
             fn(self, path, parsed, qs, body)
         except Exception as e:
-            self.send_json({"error": str(e)}, 500)
+            self._last_error = str(e)
+            log.exception("处理 POST 异常: %s（客户端=%s 请求体=%s）", path,
+                          self.client_address[0], _body_preview(body, self.headers.get("Content-Type", "")))
+            try:
+                self.send_json({"error": str(e)}, 500)
+            except Exception:
+                log.exception("发送 POST 500 响应失败: %s", path)
+        finally:
+            self._log_access("POST", path, parsed.query, body, start)

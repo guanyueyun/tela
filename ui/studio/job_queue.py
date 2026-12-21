@@ -1,12 +1,17 @@
 # -*- coding: utf-8 -*-
 """任务调度：启动、排队、推进队列与删除列表视图。"""
 import threading
+import time
 
 from . import state
 from .config import MAX_CHAIN
+from .logging_setup import get_logger
 from .utils import as_text
 from .gpu import start_gpu_monitor, stop_gpu_monitor
 from .runner import execute_job
+
+
+log = get_logger("queue")
 
 
 def current_state_snapshot():
@@ -19,11 +24,24 @@ def current_state_snapshot():
 
 
 def run_job(job):
+    t0 = time.time()
     stop_gpu = start_gpu_monitor(job)
     try:
         execute_job(job)
+    except Exception as e:
+        log.exception("任务线程未捕获异常: job=%s error=%s", job.id, e)
+        if job.ended is None:
+            job.status = "error"
+            job.error = str(e)
+            job.phase = "失败"
+            job.ended = time.time()
     finally:
-        stop_gpu_monitor(job, stop_gpu)
+        try:
+            stop_gpu_monitor(job, stop_gpu)
+        except Exception:
+            log.exception("停止 GPU 监控异常: job=%s", job.id)
+        log.info("任务线程结束: job=%s status=%s error=%s 耗时=%.1fs",
+                 job.id, job.status, job.error or "-", time.time() - t0)
         advance_queue(job)
 
 
@@ -33,10 +51,13 @@ def enqueue_job(job):
             job.status = "queued"
             job.phase = "排队中"
             state.QUEUE.append(job)
+            log.info("任务已加入队列: job=%s 队列长度=%d（当前任务=%s）",
+                     job.id, len(state.QUEUE), state.CURRENT.id if state.CURRENT else "-")
             return False, len(state.QUEUE)
         job.status = "starting"
         job.phase = "准备中"
         state.CURRENT = job
+        log.info("任务立即启动: job=%s", job.id)
         job.thread = threading.Thread(target=run_job, args=(job,), daemon=True)
         job.thread.start()
         return True, 0
@@ -49,12 +70,14 @@ def advance_queue(finished):
             return
         state.CURRENT = None
         if state.MERGING_CHAINS:
+            log.info("有分段拼接任务进行中，暂不启动队列: 剩余队列=%d", len(state.QUEUE))
             return
         while state.QUEUE:
             nxt = state.QUEUE.pop(0)
             nxt.status = "starting"
             nxt.phase = "准备中"
             state.CURRENT = nxt
+            log.info("队列推进，启动下一任务: job=%s 剩余队列=%d", nxt.id, len(state.QUEUE))
             nxt.thread = threading.Thread(target=run_job, args=(nxt,), daemon=True)
             nxt.thread.start()
             break
