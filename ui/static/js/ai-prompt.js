@@ -1,4 +1,6 @@
-/* Tela Studio · AI 生成提示词（支持分段参数配置、单段生成/修改） */
+/* Tela Studio · AI 生成提示词（支持分段参数配置、单段生成/修改与多段进度重试） */
+const AI_BATCH_THRESHOLD = 4;
+const AI_BATCH_CONCURRENCY = 3;
 let _aiGenerating = false;
 let _aiDescribing = false;
 let _aiStatusInfo = null;
@@ -6,6 +8,7 @@ let _aiResultTarget = "all";
 let _aiResultCache = {};
 let _aiCacheMode = "";
 let _aiLastResultKey = "";
+let _aiFailedSegs = [];
 let _aiCfgSaving = false;
 let _aiAbortCtrl = null;
 
@@ -227,6 +230,7 @@ function renderAiSegCards(){
   });
   const genBtn = $("#btnAiGenerate");
   if (genBtn) genBtn.textContent = n > 1 ? `按配置生成全部 ${n} 段` : "按配置生成提示词";
+  _aiFailedSegs = _aiFailedSegs.filter(idx => idx >= 1 && idx <= n);
   updateAiResultIndicators();
 }
 
@@ -279,6 +283,57 @@ function openAiResultFor(target){
   return true;
 }
 
+function setAiSegStatus(segIdx, text, cls, title){
+  const el = document.querySelector(`[data-ai-seg-status="${segIdx}"]`);
+  if (!el) return;
+  el.textContent = text || "";
+  el.classList.remove("run", "ok", "err");
+  if (cls) el.classList.add(cls);
+  if (title) el.title = title;
+  else el.removeAttribute("title");
+}
+
+function updateAiRetryFailedBtn(){
+  const btn = $("#btnAiRetryFailed");
+  if (!btn) return;
+  const cnt = _aiFailedSegs.length;
+  btn.hidden = cnt === 0;
+  if (cnt > 0) btn.textContent = `重试失败段 (${cnt})`;
+}
+
+function buildCombinedAiResult(segs, modelName){
+  if (!Array.isArray(segs) || !segs.length) return null;
+  const parts = [];
+  const warnings = [];
+  const warnSeen = new Set();
+  const sources = [];
+  const srcSeen = new Set();
+  let refChars = 0;
+  for (const s of segs) {
+    const r = _aiResultCache[String(s.index)];
+    if (!r || !String(r.text || "").trim()) return null;
+    parts.push(`--- 第${s.index}段 ---\n${String(r.text || "").trim()}`);
+    for (const w of (Array.isArray(r.warnings) ? r.warnings : [])) {
+      if (!warnSeen.has(w)) { warnSeen.add(w); warnings.push(w); }
+    }
+    const ru = r.ref_used || {};
+    for (const src of (Array.isArray(ru.sources) ? ru.sources : [])) {
+      if (!srcSeen.has(src)) { srcSeen.add(src); sources.push(src); }
+    }
+    if (Number.isFinite(ru.chars)) refChars = Math.max(refChars, ru.chars);
+  }
+  const combined = {
+    text: parts.join("\n\n"),
+    label: `全部 ${segs.length} 段提示词`,
+    model: modelName || "",
+    warnings,
+    ref_used: { sources, chars: refChars },
+    applied: false,
+  };
+  _aiResultCache["all"] = combined;
+  return combined;
+}
+
 // 刷新分段卡片上的结果状态（已生成 · 查看 / 已应用）与底部「查看生成结果」按钮
 function updateAiResultIndicators(){
   const keys = Object.keys(_aiResultCache);
@@ -287,6 +342,7 @@ function updateAiResultIndicators(){
     const has = keys.length > 0;
     viewBtn.hidden = !has;
   }
+  updateAiRetryFailedBtn();
   document.querySelectorAll("#aiSegList [data-ai-seg-result]").forEach(el => {
     const i = el.dataset.aiSegResult;
     const r = _aiResultCache[i];
@@ -317,6 +373,7 @@ function openAiPromptModal(){
     _aiResultCache = {};
     _aiLastResultKey = "";
     _aiResultTarget = "all";
+    _aiFailedSegs = [];
   }
   _aiCacheMode = state.mode;
   const seg = $("#aiSegCount");
@@ -379,7 +436,7 @@ function collectAiPayload(target){
 
 function setAiBusyUI(busy){
   const dis = !!busy;
-  ["#btnAiGenerate", "#btnAiGenDescs", "#btnAiGenGlobal", "#btnAiRegenerate", "#btnAiApply"].forEach(sel => {
+  ["#btnAiGenerate", "#btnAiRetryFailed", "#btnAiGenDescs", "#btnAiGenGlobal", "#btnAiRegenerate", "#btnAiApply"].forEach(sel => {
     const el = $(sel);
     if (el) el.disabled = dis;
   });
@@ -393,9 +450,11 @@ function setAiGeneratingBusy(busy, target){
   if (target === "all") {
     const st = $("#aiStatus");
     if (st) st.textContent = "AI 生成中（全部段），请稍候…";
+  } else if (Array.isArray(target)) {
+    const st = $("#aiStatus");
+    if (st) st.textContent = `AI 逐段生成中（0/${target.length} 段）…`;
   } else {
-    const cardStatus = document.querySelector(`[data-ai-seg-status="${target}"]`);
-    if (cardStatus) cardStatus.textContent = "AI 生成中…";
+    setAiSegStatus(target, "AI 生成中…", "run");
     const st = $("#aiStatus");
     if (st) st.textContent = `正在生成第 ${target} 段…`;
   }
@@ -491,6 +550,142 @@ async function runAiDescribe(target){
   }
 }
 
+async function runAiGenerateBatch(payload, targetIndices){
+  const total = targetIndices.length;
+  if (!total) return;
+  delete _aiResultCache["all"];
+  const st = $("#aiStatus");
+  showAiResultView(false);
+  setAiGeneratingBusy(true, targetIndices);
+  targetIndices.forEach(idx => setAiSegStatus(idx, "排队中…", "run"));
+
+  const ctrl = new AbortController();
+  _aiAbortCtrl = ctrl;
+  const active = new Set();
+  const failedList = [];
+  let doneCount = 0;
+  let okCount = 0;
+  let lastModel = "";
+  let aborted = false;
+  let nextPos = 0;
+
+  const updateBatchStatus = () => {
+    if (!st) return;
+    const act = Array.from(active).sort((a, b) => a - b);
+    const actText = act.length ? `（进行中：第 ${act.join("、")} 段）` : "";
+    const failText = failedList.length ? ` · 失败 ${failedList.length}` : "";
+    st.textContent = `AI 逐段生成中：已完成 ${doneCount}/${total} 段${failText}${actText}…`;
+  };
+  updateBatchStatus();
+
+  const worker = async () => {
+    while (true) {
+      if (ctrl.signal.aborted) { aborted = true; return; }
+      const pos = nextPos++;
+      if (pos >= total) return;
+      const segIdx = targetIndices[pos];
+      active.add(segIdx);
+      setAiSegStatus(segIdx, "AI 生成中…", "run");
+      updateBatchStatus();
+      try {
+        const res = await fetch("/api/ai/prompt", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(Object.assign({}, payload, { target: segIdx })),
+          signal: ctrl.signal,
+        });
+        let data = {};
+        try { data = await res.json(); } catch (_) {}
+        if (!res.ok || data.error) throw new Error(data.error || `HTTP ${res.status}`);
+        const key = String(segIdx);
+        _aiCacheMode = state.mode;
+        _aiResultCache[key] = {
+          text: data.prompt || "",
+          label: `第 ${segIdx} 段提示词`,
+          model: data.model || "",
+          warnings: Array.isArray(data.warnings) ? data.warnings : [],
+          ref_used: data.ref_used || { sources: [], chars: 0 },
+          applied: false,
+        };
+        if (data.model) lastModel = data.model;
+        okCount++;
+        _aiFailedSegs = _aiFailedSegs.filter(x => x !== segIdx);
+        setAiSegStatus(segIdx, "生成完成", "ok");
+        updateAiResultIndicators();
+      } catch (e) {
+        if (ctrl.signal.aborted || (e && e.name === "AbortError")) {
+          aborted = true;
+          setAiSegStatus(segIdx, "已取消");
+          return;
+        }
+        const errMsg = (e && e.message) ? e.message : String(e);
+        failedList.push({ index: segIdx, error: errMsg });
+        setAiSegStatus(segIdx, "生成失败", "err", errMsg);
+      } finally {
+        active.delete(segIdx);
+        if (!aborted) {
+          doneCount++;
+          updateBatchStatus();
+        }
+      }
+    }
+  };
+
+  try {
+    const workerCount = Math.min(AI_BATCH_CONCURRENCY, total);
+    await Promise.all(Array.from({ length: workerCount }, () => worker()));
+  } finally {
+    _aiAbortCtrl = null;
+    setAiGeneratingBusy(false, targetIndices);
+  }
+
+  // 把未执行的排队状态清理掉
+  targetIndices.forEach(idx => {
+    const el = document.querySelector(`[data-ai-seg-status="${idx}"]`);
+    if (el && (el.textContent === "排队中…" || el.textContent === "AI 生成中…")) {
+      setAiSegStatus(idx, aborted ? "已取消" : "");
+    }
+  });
+
+  const failedSet = new Set(_aiFailedSegs);
+  failedList.forEach(f => failedSet.add(f.index));
+  _aiFailedSegs = Array.from(failedSet).sort((a, b) => a - b);
+  updateAiResultIndicators();
+
+  if (aborted) {
+    if (st) st.textContent = okCount > 0 ? `已取消生成（已完成 ${okCount} 段并已暂存）` : "已取消生成";
+    if (okCount > 0) uiToast(`已取消，已完成的 ${okCount} 段结果已暂存`, "info");
+    return;
+  }
+
+  if (!failedList.length) {
+    const combined = buildCombinedAiResult(payload.segments, lastModel);
+    if (combined) {
+      openAiResultFor("all");
+      if (st) st.textContent = `生成完成（共 ${payload.segments.length} 段）· ${lastModel}`;
+      uiToast(`AI 提示词已全部生成（共 ${payload.segments.length} 段）`, "ok");
+    } else {
+      if (st) st.textContent = `已完成 ${okCount} 段 · ${lastModel}`;
+      uiToast(`已完成 ${okCount} 段提示词生成`, "ok");
+    }
+    return;
+  }
+
+  failedList.sort((a, b) => a.index - b.index);
+  if (st) st.textContent = `完成 ${okCount}/${total} 段，${failedList.length} 段失败（可点击「重试失败段」）`;
+  const lines = failedList.slice(0, 8).map(f => `第 ${f.index} 段：${f.error}`);
+  if (failedList.length > 8) lines.push(`… 另有 ${failedList.length - 8} 段失败`);
+  const head = okCount > 0
+    ? `本次已成功保留 ${okCount} 段结果（可在各分段卡片点「已生成 · 查看」），以下 ${failedList.length} 段生成失败：`
+    : `以下 ${failedList.length} 段生成失败：`;
+  uiAlert({
+    title: okCount > 0 ? "部分分段生成失败" : "AI 生成提示词失败",
+    desc: head + "\n" + lines.join("\n"),
+    note: "可直接点击底部「重试失败段」只重试失败的分段，无需全部重来。",
+    type: "error",
+  });
+}
+
 async function runAiGenerate(target){
   if (_aiGenerating || _aiDescribing) return;
   const payload = collectAiPayload(target);
@@ -508,6 +703,11 @@ async function runAiGenerate(target){
       }
     }
   }
+  if (target === "all" && payload.segments.length > AI_BATCH_THRESHOLD) {
+    _aiFailedSegs = [];
+    updateAiRetryFailedBtn();
+    return runAiGenerateBatch(payload, payload.segments.map(s => s.index));
+  }
   setAiGeneratingBusy(true, target);
   try {
     _aiAbortCtrl = new AbortController();
@@ -523,8 +723,7 @@ async function runAiGenerate(target){
       const st = $("#aiStatus");
       if (st) st.textContent = "生成失败";
       if (target !== "all") {
-        const cs = document.querySelector(`[data-ai-seg-status="${target}"]`);
-        if (cs) cs.textContent = "生成失败";
+        setAiSegStatus(target, "生成失败", "err", data.error);
       }
       return;
     }
@@ -541,6 +740,11 @@ async function runAiGenerate(target){
       ref_used: data.ref_used || { sources: [], chars: 0 },
       applied: false,
     };
+    if (target !== "all") {
+      _aiFailedSegs = _aiFailedSegs.filter(x => x !== target);
+    } else {
+      _aiFailedSegs = [];
+    }
     _aiLastResultKey = key;
     _aiResultTarget = target;
     $("#aiResult").value = data.prompt || "";
@@ -554,8 +758,7 @@ async function runAiGenerate(target){
       if (st) st.textContent = `生成完成 · ${data.model || ""}`;
       uiToast("AI 提示词已生成", "ok");
     } else {
-      const cs = document.querySelector(`[data-ai-seg-status="${target}"]`);
-      if (cs) cs.textContent = "生成完成";
+      setAiSegStatus(target, "生成完成", "ok");
       if (st) st.textContent = `第 ${target} 段生成完成 · ${data.model || ""}`;
       uiToast(`第 ${target} 段提示词已生成`, "ok");
     }
@@ -564,8 +767,7 @@ async function runAiGenerate(target){
       const st = $("#aiStatus");
       if (st) st.textContent = "已取消生成";
       if (target !== "all") {
-        const cs = document.querySelector(`[data-ai-seg-status="${target}"]`);
-        if (cs) cs.textContent = "已取消";
+        setAiSegStatus(target, "已取消");
       }
       return;
     }
@@ -577,9 +779,22 @@ async function runAiGenerate(target){
     setAiGeneratingBusy(false, target);
     if (target !== "all") {
       const cs = document.querySelector(`[data-ai-seg-status="${target}"]`);
-      if (cs && cs.textContent === "AI 生成中…") cs.textContent = "生成失败";
+      if (cs && cs.textContent === "AI 生成中…") setAiSegStatus(target, "生成失败", "err");
     }
   }
+}
+
+function retryFailedAiSegments(){
+  if (_aiGenerating || _aiDescribing || !_aiFailedSegs.length) return;
+  const payload = collectAiPayload("all");
+  const validSet = new Set(payload.segments.map(s => s.index));
+  const targets = _aiFailedSegs.filter(idx => validSet.has(idx));
+  if (!targets.length) {
+    _aiFailedSegs = [];
+    updateAiRetryFailedBtn();
+    return;
+  }
+  return runAiGenerateBatch(payload, targets);
 }
 
 function generateAiPrompt(){
@@ -713,6 +928,11 @@ async function openAiConfigModal(focusField){
   const st = await loadAiStatus(true);
   $("#aiCfgBaseUrl").value = st.base_url || "";
   $("#aiCfgModel").value = st.model || "";
+  const reasonSel = $("#aiCfgReasoning");
+  if (reasonSel) {
+    const rv = st.reasoning_effort || "auto";
+    reasonSel.value = Array.from(reasonSel.options).some(o => o.value === rv) ? rv : "auto";
+  }
   $("#aiCfgKeyHint").textContent = st.configured ? `当前已保存：${st.api_key_hint || "已配置"}` : "当前未配置 API Key";
   keyInp.placeholder = st.configured ? "留空表示不修改已保存的 Key" : "请输入 API Key";
   const refTa = $("#aiCfgRefDirs");
@@ -749,6 +969,8 @@ async function saveAiConfig(){
   const base_url = $("#aiCfgBaseUrl").value.trim();
   const model = $("#aiCfgModel").value.trim();
   const api_key = $("#aiCfgKey").value.trim();
+  const reasonSel = $("#aiCfgReasoning");
+  const reasoning_effort = reasonSel ? reasonSel.value : "auto";
   const refTa = $("#aiCfgRefDirs");
   const ref_dirs = refTa ? refTa.value.split(/\r?\n/).map(s => s.trim()).filter(Boolean) : [];
   if (!base_url) { uiToast("请填写接口地址", "warn"); return; }
@@ -762,7 +984,7 @@ async function saveAiConfig(){
     const res = await fetch("/api/ai/config", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ base_url, model, api_key, ref_dirs }),
+      body: JSON.stringify({ base_url, model, api_key, ref_dirs, reasoning_effort }),
     });
     const data = await res.json();
     if (data.error) {
@@ -807,6 +1029,8 @@ function initAiPrompt(){
   const resultTa = $("#aiResult");
   if (resultTa) resultTa.oninput = syncAiResultEdit;
   $("#btnAiGenerate").onclick = generateAiPrompt;
+  const retryFailedBtn = $("#btnAiRetryFailed");
+  if (retryFailedBtn) retryFailedBtn.onclick = retryFailedAiSegments;
   $("#btnAiRegenerate").onclick = () => runAiGenerate(_aiResultTarget || "all");
   $("#btnAiApply").onclick = applyAiPromptResult;
   $("#btnAiCopy").onclick = copyAiPromptResult;

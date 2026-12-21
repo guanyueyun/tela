@@ -762,6 +762,7 @@
     <div class="ai-modal-foot">
       <span class="ai-foot-status" id="aiStatus"></span>
       <div class="ai-foot-acts" id="aiConfigActs">
+        <button type="button" class="btn gray small" id="btnAiRetryFailed" hidden>重试失败段</button>
         <button type="button" class="btn gray small" id="btnAiViewResult" hidden>查看生成结果</button>
         <button type="button" class="btn gray small" id="btnAiCancel">取消</button>
         <button type="button" class="btn primary small" id="btnAiGenerate">按配置生成提示词</button>
@@ -790,6 +791,15 @@
       <div class="hintline" id="aiCfgKeyHint" style="margin-top:4px"></div>
       <div class="label" style="margin-top:10px"><span>模型名称</span></div>
       <input type="text" id="aiCfgModel" class="ai-cfg-input" spellcheck="false" placeholder="deepseek-v4.1-flash-abliterated">
+      <div class="label" style="margin-top:10px"><span>思考模式（推理模型）</span></div>
+      <select id="aiCfgReasoning" class="ai-cfg-input">
+        <option value="auto">自动优化（推荐：关闭冗长思考，更快且不易耗尽长度）</option>
+        <option value="default">跟随模型默认（保留思考链，自动增大输出上限）</option>
+        <option value="low">低强度思考（low）</option>
+        <option value="medium">中强度思考（medium）</option>
+        <option value="high">高强度思考（high）</option>
+      </select>
+      <div class="hintline" style="margin-top:4px">针对带思考链的模型（如 deepseek-v4.1 / R1 等）；普通模型会自动兼容忽略。</div>
       <div class="label" style="margin-top:10px"><span>本地参考库目录（可选，每行一个，支持绝对路径或相对项目根目录路径）</span></div>
       <textarea id="aiCfgRefDirs" class="ai-cfg-input ai-cfg-textarea" rows="3" spellcheck="false" placeholder="例如：D:\code\AI\提示词\视频\nsfw 或 .\ref_prompts&#10;留空也能正常生成；支持 .md / .txt 词库与 7860 .json 范例"></textarea>
       <div class="hintline" id="aiCfgRefHint" style="margin-top:4px"></div>

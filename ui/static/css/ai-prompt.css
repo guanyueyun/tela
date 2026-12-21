@@ -63,6 +63,9 @@
 .ai-seg-existing textarea{margin-top:5px;min-height:92px;font-size:12px;line-height:1.5;font-family:"Cascadia Mono",Consolas,monospace}
 .ai-seg-acts{display:flex;align-items:center;gap:8px;margin-top:8px}
 .ai-seg-status{font-size:11px;color:var(--muted);flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ai-seg-status.run{color:#9fc0ff}
+.ai-seg-status.ok{color:#8fe3b0}
+.ai-seg-status.err{color:#ff9b9b}
 .ai-result-link{display:inline-flex;align-items:center;gap:3px;background:rgba(120,220,160,.1);border:1px solid rgba(120,220,160,.35);color:#8fe3b0;border-radius:999px;padding:2px 9px;font-size:11px;cursor:pointer;transition:.15s;white-space:nowrap;flex:none;font-family:inherit}
 button.ai-result-link:hover{border-color:#8fe3b0;color:#fff;background:rgba(120,220,160,.2)}
 .ai-result-link.done{cursor:default;opacity:.8}
@@ -75,7 +78,8 @@ button.ai-result-link:hover{border-color:#8fe3b0;color:#fff;background:rgba(120,
 .ai-modal-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 18px;border-top:1px solid var(--line);flex:none;background:rgba(10,13,20,.5)}
 .ai-foot-status{font-size:12px;color:var(--muted);flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ai-foot-acts{display:flex;align-items:center;gap:8px;flex:none;flex-wrap:wrap;justify-content:flex-end}
-.ai-cfg-input,.ai-cfg-input[type=password]{width:100%;background:#0d1119;border:1px solid var(--line);color:var(--text);border-radius:10px;padding:9px 11px;font-family:inherit;font-size:13px;outline:none;transition:.15s}
+.ai-cfg-input,.ai-cfg-input[type=password],select.ai-cfg-input{width:100%;background:#0d1119;border:1px solid var(--line);color:var(--text);border-radius:10px;padding:9px 11px;font-family:inherit;font-size:13px;outline:none;transition:.15s}
+select.ai-cfg-input{cursor:pointer}
 .ai-cfg-input:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(91,140,255,.15)}
 .btn.small:disabled{opacity:.55;cursor:not-allowed}
 @media (max-width:640px){

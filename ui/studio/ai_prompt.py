@@ -34,6 +34,8 @@ AI_CONFIG_FILE = UI_DIR / "ai_config.json"
 AI_CONFIG_LOCK = threading.Lock()
 DEFAULT_AI_BASE_URL = "https://api.initapi.ai/v1"
 DEFAULT_AI_MODEL = "deepseek-v4.1-flash-abliterated"
+DEFAULT_AI_REASONING_EFFORT = "auto"
+VALID_REASONING_EFFORTS = ("auto", "default", "none", "minimal", "low", "medium", "high")
 AI_USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -42,9 +44,25 @@ MAX_INSTRUCTION_CHARS = 4000
 MAX_EXISTING_CHARS = 8000
 MAX_SEGMENTS = 20
 MAX_FRAMES = 651
-# 段数超过该值时改为逐段并发生成：单次生成 5+ 段输出过长，容易被上游网关在约 120 秒断开连接
+# 段数超过该值时改为逐段并发生成：单次生成 5+ 段输出过长，容易触发长度上限或超时
 AI_PARALLEL_THRESHOLD = 4
-AI_PARALLEL_WORKERS = 2
+AI_PARALLEL_WORKERS = 3
+AI_SINGLE_MAX_TOKENS = 12288
+AI_DESC_SINGLE_MAX_TOKENS = 8192
+AI_MAX_TOKENS_CAP = 16384
+AI_REQUEST_TIMEOUT = 120
+
+_CAP_LOCK = threading.Lock()
+_UNSUPPORTED_REASONING = set()
+_UNSUPPORTED_STREAM = set()
+_MODEL_MAX_TOKENS_CAP = {}
+
+
+def normalize_reasoning_effort(raw):
+    val = as_text(raw).strip().lower()
+    if not val:
+        return DEFAULT_AI_REASONING_EFFORT
+    return val if val in VALID_REASONING_EFFORTS else DEFAULT_AI_REASONING_EFFORT
 
 
 def load_ai_config():
@@ -60,7 +78,17 @@ def load_ai_config():
     model = as_text(os.environ.get("TELA_AI_MODEL") or cfg.get("model") or DEFAULT_AI_MODEL).strip()
     env_refs = os.environ.get("TELA_AI_REF_DIRS")
     ref_dirs = normalize_ref_dirs(env_refs if env_refs is not None else cfg.get("ref_dirs"))
-    return {"base_url": base_url, "api_key": api_key, "model": model, "ref_dirs": ref_dirs}
+    env_reason = os.environ.get("TELA_AI_REASONING_EFFORT")
+    reasoning_effort = normalize_reasoning_effort(
+        env_reason if env_reason is not None else cfg.get("reasoning_effort")
+    )
+    return {
+        "base_url": base_url,
+        "api_key": api_key,
+        "model": model,
+        "ref_dirs": ref_dirs,
+        "reasoning_effort": reasoning_effort,
+    }
 
 
 def _mask_key(key):
@@ -81,6 +109,7 @@ def ai_status():
         "api_key_hint": _mask_key(cfg["api_key"]),
         "ref_dirs": cfg["ref_dirs"],
         "ref_status": ref_status,
+        "reasoning_effort": cfg["reasoning_effort"],
         "style_presets": style_presets_info(),
     }
 
@@ -115,11 +144,20 @@ def save_ai_config(data):
         if len(base_url) > 300 or len(model) > 120 or len(api_key) > 400:
             raise ValueError("配置内容过长")
         ref_dirs = normalize_ref_dirs(data.get("ref_dirs")) if "ref_dirs" in data else normalize_ref_dirs(stored.get("ref_dirs"))
-        cfg = {"base_url": base_url, "api_key": api_key, "model": model, "ref_dirs": ref_dirs}
+        reasoning_effort = normalize_reasoning_effort(
+            data.get("reasoning_effort") if "reasoning_effort" in data else stored.get("reasoning_effort")
+        )
+        cfg = {
+            "base_url": base_url,
+            "api_key": api_key,
+            "model": model,
+            "ref_dirs": ref_dirs,
+            "reasoning_effort": reasoning_effort,
+        }
         AI_CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
         atomic_write_text(AI_CONFIG_FILE, json.dumps(cfg, ensure_ascii=False, indent=2) + "\n")
-        log.info("AI 模型配置已保存: base_url=%s model=%s api_key=%s ref_dirs=%s",
-                 base_url, model, _mask_key(api_key) or "未设置", ref_dirs)
+        log.info("AI 模型配置已保存: base_url=%s model=%s reasoning=%s api_key=%s ref_dirs=%s",
+                 base_url, model, reasoning_effort, _mask_key(api_key) or "未设置", ref_dirs)
     return ai_status()
 
 
@@ -158,6 +196,43 @@ def _strip_leading_segment_marker(text):
     return re.sub(r"^[ \t]*(?:-{3,}|={3,})[ \t]*第[ \t]*\d+[ \t]*段[ \t]*(?:-{3,}|={3,})[ \t]*\n+", "", text).strip()
 
 
+def _append_segment_detail(lines, s, mode):
+    i = s["index"]
+    lines.append(f"【第 {i} 段】")
+    if mode == "ref":
+        if s["photos"]:
+            parts = []
+            for p in s["photos"]:
+                subj = p["subject"]
+                if p.get("voice"):
+                    parts.append(f"<Picture {subj}> / <Subject {subj}>（已绑定音色：{p['voice']}，说话人用 (S{subj})）")
+                else:
+                    parts.append(f"<Picture {subj}> / <Subject {subj}>（未绑定音色，AI 自动音色）")
+            lines.append("- 本段参考图：" + "；".join(parts))
+        else:
+            lines.append("- 本段参考图：未选择（请用 1-2 个通用 <Subject N> / <Picture N> 编写）")
+    elif mode == "i2v":
+        lines.append("- 本段首帧图：" + ("已选择，对应 <Picture 1>" if s["photos"] else "未选择"))
+    else:
+        lines.append("- 本段参考图：文生视频无需参考图")
+    if i == 1:
+        lines.append("- 衔接：全片第 1 段")
+    elif s.get("continue_from_prev"):
+        lines.append("- 衔接：接续上一段末尾画面继续发展")
+    else:
+        lines.append("- 衔接：独立片段（不接续上一段画面）")
+    if s["instruction"]:
+        lines.append("- 本段要求：" + s["instruction"])
+    else:
+        lines.append("- 本段要求：未填写" + ("（第 2 段起请自然承接上一段）" if i > 1 else "（请根据整体要求创作）"))
+    if s["existing"]:
+        lines.append("- 现有提示词（作为修改基础：保留有效结构与细节，只改动要求调整的部分）：")
+        lines.append(s["existing"])
+    else:
+        lines.append("- 现有提示词：无")
+    lines.append("")
+
+
 def build_user_message(global_instruction, mode, frames, segs, target, chain_continue, ref_context="", focus_target=None):
     lines = []
     if global_instruction:
@@ -170,47 +245,25 @@ def build_user_message(global_instruction, mode, frames, segs, target, chain_con
         f"每段时长：{duration_text(frames)}",
         "续写方式：" + ("段间续写（第 2 段起接续上一段末尾画面）" if chain_continue and len(segs) > 1 else "每段独立生成"),
         "",
-        "分段配置（每段的参考图与音色按该段实际生效的图片计算，请严格使用）：",
     ]
-    for s in segs:
-        i = s["index"]
-        if focus_target is not None and i != focus_target:
-            brief = " ".join((s["instruction"] or "").split())[:120]
-            lines.append(f"【第 {i} 段概览】{brief or '未填写'}（仅用于把握前后衔接与风格一致，不要输出本段）")
-            continue
-        lines.append(f"【第 {i} 段】")
-        if mode == "ref":
-            if s["photos"]:
-                parts = []
-                for p in s["photos"]:
-                    subj = p["subject"]
-                    if p.get("voice"):
-                        parts.append(f"<Picture {subj}> / <Subject {subj}>（已绑定音色：{p['voice']}，说话人用 (S{subj})）")
-                    else:
-                        parts.append(f"<Picture {subj}> / <Subject {subj}>（未绑定音色，AI 自动音色）")
-                lines.append("- 本段参考图：" + "；".join(parts))
-            else:
-                lines.append("- 本段参考图：未选择（请用 1-2 个通用 <Subject N> / <Picture N> 编写）")
-        elif mode == "i2v":
-            lines.append("- 本段首帧图：" + ("已选择，对应 <Picture 1>" if s["photos"] else "未选择"))
-        else:
-            lines.append("- 本段参考图：文生视频无需参考图")
-        if i == 1:
-            lines.append("- 衔接：全片第 1 段")
-        elif s.get("continue_from_prev"):
-            lines.append("- 衔接：接续上一段末尾画面继续发展")
-        else:
-            lines.append("- 衔接：独立片段（不接续上一段画面）")
-        if s["instruction"]:
-            lines.append("- 本段要求：" + s["instruction"])
-        else:
-            lines.append("- 本段要求：未填写" + ("（第 2 段起请自然承接上一段）" if i > 1 else "（请根据整体要求创作）"))
-        if s["existing"]:
-            lines.append("- 现有提示词（作为修改基础：保留有效结构与细节，只改动要求调整的部分）：")
-            lines.append(s["existing"])
-        else:
-            lines.append("- 现有提示词：无")
-        lines.append("")
+    if focus_target is not None:
+        # 把跨段共享的参考库与全片概览前置，最大化命中上游 Prompt Cache，再把目标段完整配置放在末尾
+        if ref_context:
+            lines += ["---", ref_context, "---", ""]
+        if len(segs) > 1:
+            lines.append("全片各段概览（仅用于把握前后衔接与整体风格一致，不要输出非目标段）：")
+            for s in segs:
+                brief = " ".join((s["instruction"] or "").split())[:120]
+                lines.append(f"- 第 {s['index']} 段：{brief or '未填写'}")
+            lines.append("")
+        ts = next((s for s in segs if s["index"] == focus_target), None)
+        lines.append(f"当前需要生成的目标分段配置（请严格使用本段的参考图、音色与要求）：")
+        if ts is not None:
+            _append_segment_detail(lines, ts, mode)
+    else:
+        lines.append("分段配置（每段的参考图与音色按该段实际生效的图片计算，请严格使用）：")
+        for s in segs:
+            _append_segment_detail(lines, s, mode)
     if target == "all":
         if len(segs) > 1:
             lines.append(f"任务：请根据以上最终配置生成全部 {len(segs)} 段提示词，严格使用 --- 第1段 --- 至 --- 第{len(segs)}段 --- 标记，每段完整包含规定字段。")
@@ -223,7 +276,7 @@ def build_user_message(global_instruction, mode, frames, segs, target, chain_con
             lines.append("该段提供了现有提示词：请在此基础上按要求修改（保留有效的字段结构、参考图/音色/台词等细节，只改动需要调整的部分；若本段要求为空，则按整体要求优化，不要无故重写）。")
         elif ts and not ts["instruction"] and not global_instruction:
             lines.append("请根据该段配置与前后段规划补全该段提示词。")
-    if ref_context:
+    if ref_context and focus_target is None:
         lines += ["", "---", ref_context]
     return "\n".join(lines)
 
@@ -334,39 +387,231 @@ def _resolve_request_context(data):
     return cfg, mode, frames, segs, global_instruction, chain_continue, target
 
 
-def _chat_completion(cfg, system, user, max_tokens=4096):
-    payload = {
-        "model": cfg["model"],
-        "messages": [
-            {"role": "system", "content": system},
-            {"role": "user", "content": user},
-        ],
-        "temperature": 0.7,
-        "max_tokens": max_tokens,
-        "stream": False,
-    }
+def _extract_content_piece(val):
+    if val is None:
+        return ""
+    if isinstance(val, str):
+        return val
+    if isinstance(val, list):
+        parts = []
+        for item in val:
+            if isinstance(item, str):
+                parts.append(item)
+            elif isinstance(item, dict):
+                txt = item.get("text")
+                if txt is None:
+                    txt = item.get("content")
+                if isinstance(txt, str):
+                    parts.append(txt)
+        return "".join(parts)
+    return as_text(val)
+
+
+def _strip_code_fences(text):
+    text = as_text(text).strip()
+    text = re.sub(r"^```[a-zA-Z]*\s*\n", "", text)
+    text = re.sub(r"\n```\s*$", "", text).strip()
+    return text
+
+
+def _parse_json_completion(raw):
+    obj = json.loads(raw)
+    if isinstance(obj, dict) and obj.get("error") and not obj.get("choices"):
+        err = obj["error"]
+        msg = err.get("message") if isinstance(err, dict) else as_text(err)
+        raise RuntimeError(f"AI 接口返回错误：{msg or raw[:300]}")
+    choice = obj["choices"][0]
+    msg_obj = choice.get("message") or {}
+    content = _extract_content_piece(msg_obj.get("content"))
+    reasoning = _extract_content_piece(msg_obj.get("reasoning_content") or msg_obj.get("reasoning"))
+    finish_reason = as_text(choice.get("finish_reason") or "").strip().lower()
+    usage = obj.get("usage") if isinstance(obj.get("usage"), dict) else {}
+    return content, reasoning, finish_reason, usage, raw[:800]
+
+
+def _read_completion_response(resp, t_start):
+    """读取上游响应：支持 SSE 流式分片（防网关空闲断开）并自动兼容纯 JSON 响应。"""
+    ctype = (resp.headers.get("Content-Type") or "").lower()
+    if "application/json" in ctype and "text/event-stream" not in ctype:
+        raw = resp.read().decode("utf-8", "replace")
+        ttft = time.time() - t_start
+        content, reasoning, finish_reason, usage, preview = _parse_json_completion(raw)
+        return content, reasoning, finish_reason, usage, preview, ttft, len(raw), False
+
+    content_parts = []
+    reasoning_parts = []
+    finish_reason = ""
+    usage = {}
+    preview_chunks = []
+    preview_len = 0
+    total_bytes = 0
+    ttft = None
+    saw_sse = False
+    non_sse_lines = []
+
+    while True:
+        raw_line = resp.readline()
+        if not raw_line:
+            break
+        total_bytes += len(raw_line)
+        line_str = raw_line.decode("utf-8", "replace")
+        stripped = line_str.strip()
+        if not stripped:
+            continue
+        if preview_len < 800:
+            preview_chunks.append(stripped)
+            preview_len += len(stripped) + 1
+        if not saw_sse:
+            if stripped.startswith(("data:", "event:", ":", "id:", "retry:")):
+                saw_sse = True
+            else:
+                # 上游忽略了 stream=true 或在 event-stream 头下直接返回了 JSON
+                non_sse_lines.append(line_str)
+                rest = resp.read().decode("utf-8", "replace")
+                raw = "".join(non_sse_lines) + rest
+                ttft = time.time() - t_start
+                content, reasoning, finish_reason, usage, preview = _parse_json_completion(raw)
+                return content, reasoning, finish_reason, usage, preview, ttft, len(raw), False
+        if stripped.startswith(":") or not stripped.startswith("data:"):
+            continue
+        data_str = stripped[5:].strip()
+        if not data_str:
+            continue
+        if data_str == "[DONE]":
+            break
+        if ttft is None:
+            ttft = time.time() - t_start
+        try:
+            obj = json.loads(data_str)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(obj, dict) and obj.get("error") and not obj.get("choices"):
+            err = obj["error"]
+            msg = err.get("message") if isinstance(err, dict) else as_text(err)
+            raise RuntimeError(f"AI 接口流式返回错误：{msg or data_str[:300]}")
+        if isinstance(obj.get("usage"), dict) and obj["usage"]:
+            usage = obj["usage"]
+        choices = obj.get("choices")
+        if not isinstance(choices, list) or not choices:
+            continue
+        ch = choices[0] if isinstance(choices[0], dict) else {}
+        fr = as_text(ch.get("finish_reason") or "").strip().lower()
+        if fr:
+            finish_reason = fr
+        delta = ch.get("delta") if isinstance(ch.get("delta"), dict) else ch.get("message")
+        if isinstance(delta, dict):
+            c_piece = _extract_content_piece(delta.get("content"))
+            if c_piece:
+                content_parts.append(c_piece)
+            r_piece = _extract_content_piece(delta.get("reasoning_content") or delta.get("reasoning"))
+            if r_piece:
+                reasoning_parts.append(r_piece)
+
+    if ttft is None:
+        ttft = time.time() - t_start
+    preview = " ".join(preview_chunks)[:800]
+    return "".join(content_parts), "".join(reasoning_parts), finish_reason, usage, preview, ttft, total_bytes, True
+
+
+_MAX_TOKENS_CAP_RE = re.compile(
+    r"(?:<=|less than or equal to|at most|maximum(?:\s+allowed)?(?:\s+is|\s+of|:)?|exceeds?(?:\s+the)?(?:\s+maximum)?(?:\s+of)?|\[\s*\d+\s*,\s*)(\d{3,6})",
+    re.I,
+)
+
+
+def _step_down_max_tokens(detail, cur_max):
+    m = _MAX_TOKENS_CAP_RE.search(detail or "")
+    if m:
+        cap = int(m.group(1))
+        if 1024 <= cap < cur_max:
+            return cap
+    for cand in (8192, 4096):
+        if cand < cur_max:
+            return cand
+    return None
+
+
+def _resolve_initial_reasoning_effort(cfg):
+    pref = normalize_reasoning_effort(cfg.get("reasoning_effort"))
+    if pref == "auto":
+        return "none"
+    if pref == "default":
+        return ""
+    return pref
+
+
+def _reasoning_tokens_of(usage):
+    if not isinstance(usage, dict):
+        return 0
+    details = usage.get("completion_tokens_details")
+    if isinstance(details, dict):
+        try:
+            return int(details.get("reasoning_tokens") or 0)
+        except (TypeError, ValueError):
+            return 0
+    return 0
+
+
+def _request_completion_once(cfg, system, user, max_tokens, reasoning_effort):
     url = cfg["base_url"] + "/chat/completions"
-    body_bytes = json.dumps(payload).encode("utf-8")
+    model_key = (cfg["base_url"], cfg["model"])
+    with _CAP_LOCK:
+        known_cap = _MODEL_MAX_TOKENS_CAP.get(model_key)
+        use_stream = model_key not in _UNSUPPORTED_STREAM
+        effort = reasoning_effort
+        if effort and (cfg["base_url"], cfg["model"], effort) in _UNSUPPORTED_REASONING:
+            effort = ""
+    cur_max = min(max_tokens, known_cap) if known_cap else max_tokens
+
     headers = {
         "Content-Type": "application/json",
-        "Accept": "application/json",
+        "Accept": "text/event-stream, application/json",
         "Authorization": "Bearer " + cfg["api_key"],
         "User-Agent": AI_USER_AGENT,
     }
-    log.info("AI 接口请求: model=%s url=%s max_tokens=%d system_chars=%d user_chars=%d payload_bytes=%d",
-             cfg["model"], url, max_tokens, len(system), len(user), len(body_bytes))
-    raw = None
+
     last_err = ""
-    for attempt in range(3):
+    net_attempts = 0
+    compat_attempts = 0
+
+    while True:
+        payload = {
+            "model": cfg["model"],
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": user},
+            ],
+            "temperature": 0.7,
+            "max_tokens": cur_max,
+            "stream": use_stream,
+        }
+        if effort:
+            payload["reasoning_effort"] = effort
+        body_bytes = json.dumps(payload).encode("utf-8")
+        log.info(
+            "AI 接口请求: model=%s url=%s stream=%s reasoning=%s max_tokens=%d system_chars=%d user_chars=%d payload_bytes=%d",
+            cfg["model"], url, use_stream, effort or "default", cur_max, len(system), len(user), len(body_bytes),
+        )
         req = urllib.request.Request(url, data=body_bytes, headers=headers, method="POST")
         t_attempt = time.time()
         try:
-            with urllib.request.urlopen(req, timeout=180) as resp:
-                raw = resp.read().decode("utf-8", "replace")
+            with urllib.request.urlopen(req, timeout=AI_REQUEST_TIMEOUT) as resp:
                 http_code = resp.status
-            log.info("AI 接口响应: HTTP %s attempt=%d/%d 耗时=%.2fs 响应字符=%d",
-                     http_code, attempt + 1, 3, time.time() - t_attempt, len(raw))
-            break
+                content, reasoning, finish_reason, usage, preview, ttft, resp_size, was_sse = _read_completion_response(resp, t_attempt)
+            elapsed = time.time() - t_attempt
+            log.info(
+                "AI 接口响应: HTTP %s attempt=%d/3 stream=%s ttft=%.2fs 耗时=%.2fs 响应字节=%d",
+                http_code, net_attempts + 1, was_sse, ttft, elapsed, resp_size,
+            )
+            return {
+                "content": content,
+                "reasoning": reasoning,
+                "finish_reason": finish_reason,
+                "usage": usage,
+                "preview": preview,
+                "max_tokens": cur_max,
+                "reasoning_effort": effort,
+            }
         except urllib.error.HTTPError as e:
             elapsed = time.time() - t_attempt
             detail = ""
@@ -374,55 +619,139 @@ def _chat_completion(cfg, system, user, max_tokens=4096):
                 detail = e.read().decode("utf-8", "replace")[:2000]
             except Exception:
                 pass
+            detail_low = detail.lower()
+            # 对不支持 reasoning_effort / 过大 max_tokens / stream 的兼容接口做自动降级重试
+            if e.code in (400, 422) and compat_attempts < 3:
+                if "max_tokens" in detail_low or "max_completion_tokens" in detail_low:
+                    next_cap = _step_down_max_tokens(detail, cur_max)
+                    if next_cap:
+                        compat_attempts += 1
+                        with _CAP_LOCK:
+                            _MODEL_MAX_TOKENS_CAP[model_key] = next_cap
+                        log.warning("AI 接口 max_tokens=%d 超出模型限制（HTTP %s），自动降级为 %d 重试: %s",
+                                    cur_max, e.code, next_cap, " ".join(detail.split())[:400])
+                        cur_max = next_cap
+                        continue
+                if effort and (
+                    "reasoning_effort" in detail_low
+                    or "reasoning" in detail_low
+                    or (
+                        not any(k in detail_low for k in ("model", "messages", "api_key", "quota", "balance"))
+                        and any(k in detail_low for k in ("unrecognized", "unknown", "unexpected", "extra_forbidden", "not supported"))
+                    )
+                ):
+                    compat_attempts += 1
+                    with _CAP_LOCK:
+                        _UNSUPPORTED_REASONING.add((cfg["base_url"], cfg["model"], effort))
+                    log.warning("AI 接口不支持 reasoning_effort=%s（HTTP %s），自动改为默认参数重试: %s",
+                                effort, e.code, " ".join(detail.split())[:400])
+                    effort = ""
+                    continue
+                if use_stream and "stream" in detail_low:
+                    compat_attempts += 1
+                    with _CAP_LOCK:
+                        _UNSUPPORTED_STREAM.add(model_key)
+                    log.warning("AI 接口不支持流式响应（HTTP %s），自动切换非流式重试: %s",
+                                e.code, " ".join(detail.split())[:400])
+                    use_stream = False
+                    continue
+
             msg = f"AI 接口返回错误（HTTP {e.code}）：{detail or e.reason}"
             retryable = e.code >= 500 or e.code == 429
-            if retryable and attempt < 2:
+            if retryable and net_attempts < 2:
+                net_attempts += 1
                 last_err = msg
+                wait_s = (2.0 if e.code == 429 else 1.5) * net_attempts
                 log.warning("AI 接口临时错误: attempt=%d/3 HTTP %s 耗时=%.2fs model=%s url=%s detail=%s；%.1fs 后重试",
-                            attempt + 1, e.code, elapsed, cfg["model"], url,
-                            " ".join(detail.split())[:800], 1.5 * (attempt + 1))
-                time.sleep(1.5 * (attempt + 1))
+                            net_attempts, e.code, elapsed, cfg["model"], url,
+                            " ".join(detail.split())[:800], wait_s)
+                time.sleep(wait_s)
                 continue
             log.error("AI 接口返回错误: attempt=%d/3 HTTP %s 耗时=%.2fs model=%s url=%s detail=%s",
-                      attempt + 1, e.code, elapsed, cfg["model"], url, " ".join(detail.split())[:1500])
+                      net_attempts + 1, e.code, elapsed, cfg["model"], url, " ".join(detail.split())[:1500])
             raise RuntimeError(msg)
         except Exception as e:
             elapsed = time.time() - t_attempt
-            last_err = f"AI 接口请求失败：{e}"
-            if attempt < 2:
+            last_err = str(e) if isinstance(e, RuntimeError) and str(e).startswith("AI 接口") else f"AI 接口请求失败：{e}"
+            if net_attempts < 2:
+                net_attempts += 1
+                wait_s = 1.5 * net_attempts
                 log.warning("AI 接口请求异常: attempt=%d/3 耗时=%.2fs model=%s url=%s %s: %s；%.1fs 后重试",
-                            attempt + 1, elapsed, cfg["model"], url, type(e).__name__, e,
-                            1.5 * (attempt + 1), exc_info=True)
-                time.sleep(1.5 * (attempt + 1))
+                            net_attempts, elapsed, cfg["model"], url, type(e).__name__, e, wait_s, exc_info=True)
+                time.sleep(wait_s)
                 continue
             log.error("AI 接口请求最终失败: attempt=%d/3 耗时=%.2fs model=%s url=%s %s: %s",
-                      attempt + 1, elapsed, cfg["model"], url, type(e).__name__, e, exc_info=True)
+                      net_attempts + 1, elapsed, cfg["model"], url, type(e).__name__, e, exc_info=True)
             raise RuntimeError(last_err)
-    if raw is None:
-        log.error("AI 接口请求失败（无响应）: model=%s url=%s error=%s", cfg["model"], url, last_err)
-        raise RuntimeError(last_err or "AI 接口请求失败")
-    try:
-        obj = json.loads(raw)
-        choice = obj["choices"][0]
-        content = choice["message"]["content"]
-        finish_reason = as_text(choice.get("finish_reason") or "").strip().lower()
-        usage = obj.get("usage") or {}
-        if isinstance(content, list):
-            content = "".join(part.get("text", "") for part in content if isinstance(part, dict))
-    except Exception as e:
-        log.error("AI 接口返回格式异常: %s: %s；响应前 800 字符=%s", type(e).__name__, e,
-                  " ".join(raw[:800].split()), exc_info=True)
-        raise RuntimeError("AI 接口返回格式异常")
-    text = as_text(content).strip()
-    text = re.sub(r"^```[a-zA-Z]*\s*\n", "", text)
-    text = re.sub(r"\n```\s*$", "", text).strip()
-    if not text:
-        log.error("AI 返回内容为空: finish_reason=%s usage=%s 响应前 800 字符=%s",
-                  finish_reason or "-", usage, " ".join(raw[:800].split()))
-        raise RuntimeError("AI 返回内容为空，请重试")
-    log.info("AI 回复解析完成: chars=%d finish_reason=%s truncated=%s usage=%s",
-             len(text), finish_reason or "-", finish_reason == "length", usage)
-    return text, (finish_reason == "length")
+
+
+def _chat_completion(cfg, system, user, max_tokens=AI_SINGLE_MAX_TOKENS):
+    cur_max = max_tokens
+    cur_effort = _resolve_initial_reasoning_effort(cfg)
+    best_fallback = None  # (text, truncated)
+
+    for recovery in range(2):
+        res = _request_completion_once(cfg, system, user, cur_max, cur_effort)
+        text = _strip_code_fences(res["content"])
+        reason_chars = len(res["reasoning"])
+        finish_reason = res["finish_reason"]
+        usage = res["usage"]
+        reason_toks = _reasoning_tokens_of(usage)
+        used_max = res["max_tokens"]
+        used_effort = res["reasoning_effort"]
+        truncated = finish_reason == "length"
+
+        if not text:
+            reason_exhausted = truncated and (reason_chars > 0 or reason_toks > 0)
+            log.error(
+                "AI 返回内容为空: recovery=%d/2 finish_reason=%s reasoning_chars=%d reasoning_tokens=%d max_tokens=%d usage=%s 响应前 800 字符=%s",
+                recovery + 1, finish_reason or "-", reason_chars, reason_toks, used_max, usage,
+                " ".join(res["preview"].split()),
+            )
+            if recovery == 0:
+                cur_max = min(AI_MAX_TOKENS_CAP, max(used_max * 2, AI_SINGLE_MAX_TOKENS))
+                if used_effort != "none":
+                    cur_effort = "none"
+                log.warning(
+                    "AI 返回正文为空（%s），自动调整为 max_tokens=%d reasoning=%s 重试",
+                    "思考内容耗尽长度上限" if reason_exhausted else "空响应",
+                    cur_max, cur_effort or "default",
+                )
+                continue
+            if best_fallback is not None:
+                return best_fallback
+            if reason_exhausted:
+                raise RuntimeError(
+                    f"AI 思考过程耗尽输出长度上限（max_tokens={used_max}），未生成正文；请在「模型配置」中保持「自动优化」关闭冗长思考，或更换模型"
+                )
+            raise RuntimeError("AI 返回内容为空，请重试")
+
+        # 若因思考占用大量额度导致正文截断，自动尝试提高额度并关闭思考重试一次（保留已有结果兜底）
+        if truncated and recovery == 0 and (reason_chars > len(text) or reason_toks >= used_max // 2):
+            best_fallback = (text, True)
+            next_max = min(AI_MAX_TOKENS_CAP, max(used_max * 2, AI_SINGLE_MAX_TOKENS))
+            next_effort = "none" if used_effort != "none" else used_effort
+            if next_max > used_max or next_effort != used_effort:
+                log.warning(
+                    "AI 思考占用过多长度导致正文截断（content=%d chars, reasoning=%d chars, max_tokens=%d），自动调整为 max_tokens=%d reasoning=%s 重试",
+                    len(text), reason_chars, used_max, next_max, next_effort or "default",
+                )
+                cur_max = next_max
+                cur_effort = next_effort
+                continue
+
+        if best_fallback is not None and truncated and len(text) < len(best_fallback[0]):
+            text, truncated = best_fallback
+
+        log.info(
+            "AI 回复解析完成: chars=%d reasoning_chars=%d finish_reason=%s truncated=%s usage=%s",
+            len(text), reason_chars, finish_reason or "-", truncated, usage,
+        )
+        return text, truncated
+
+    if best_fallback is not None:
+        return best_fallback
+    raise RuntimeError("AI 返回内容为空，请重试")
 
 
 def _generate_prompt_for_segment(cfg, mode, frames, segs, global_instruction, chain_continue,
@@ -436,7 +765,7 @@ def _generate_prompt_for_segment(cfg, mode, frames, segs, global_instruction, ch
     )
     log.info("AI 逐段生成开始: 第 %d/%d 段 system_chars=%d user_chars=%d",
              target, len(segs), len(system), len(user))
-    text, truncated = _chat_completion(cfg, system, user, 4096)
+    text, truncated = _chat_completion(cfg, system, user, AI_SINGLE_MAX_TOKENS)
     text = strip_voice_prompt(text)
     text = _strip_leading_segment_marker(text)
     log.info("AI 逐段生成完成: 第 %d/%d 段 耗时=%.2fs chars=%d truncated=%s",
@@ -511,10 +840,16 @@ def generate_ai_prompt(data):
             text = "\n\n".join(parts)
         else:
             system = build_system_prompt(mode, frames, len(segs), target, chain_continue, style_preset=style_preset)
+            focus = target if target != "all" else None
             user = build_user_message(
-                global_instruction, mode, frames, segs, target, chain_continue, ref_context=ref_info["text"]
+                global_instruction, mode, frames, segs, target, chain_continue,
+                ref_context=ref_info["text"], focus_target=focus,
             )
-            max_toks = min(16384, max(4096, len(segs) * 1400)) if (target == "all" and len(segs) > 1) else 4096
+            max_toks = (
+                min(AI_MAX_TOKENS_CAP, max(AI_SINGLE_MAX_TOKENS, len(segs) * 3200))
+                if (target == "all" and len(segs) > 1)
+                else AI_SINGLE_MAX_TOKENS
+            )
             log.info("AI 提示词上下文就绪: system_chars=%d user_chars=%d max_tokens=%d ref_sources=%d ref_chars=%d",
                      len(system), len(user), max_toks, len(ref_info["sources"]), ref_info["chars"])
             text, truncated = _chat_completion(cfg, system, user, max_toks)
@@ -719,9 +1054,10 @@ def generate_ai_descriptions(data):
         user = build_describe_user_message(global_instruction, mode, frames, segs, target, chain_continue)
         if ref_info["text"]:
             user += "\n\n---\n" + ref_info["text"]
-        log.info("AI 描述上下文就绪: system_chars=%d user_chars=%d ref_sources=%d ref_chars=%d",
-                 len(system), len(user), len(ref_info["sources"]), ref_info["chars"])
-        text, _truncated = _chat_completion(cfg, system, user, 4096)
+        desc_max_toks = AI_SINGLE_MAX_TOKENS if (target == "all" and len(segs) > 4) else AI_DESC_SINGLE_MAX_TOKENS
+        log.info("AI 描述上下文就绪: system_chars=%d user_chars=%d max_tokens=%d ref_sources=%d ref_chars=%d",
+                 len(system), len(user), desc_max_toks, len(ref_info["sources"]), ref_info["chars"])
+        text, _truncated = _chat_completion(cfg, system, user, desc_max_toks)
         try:
             descriptions = _parse_descriptions(text, segs, target)
         except Exception:

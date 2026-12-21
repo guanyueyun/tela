@@ -153,7 +153,8 @@ def build_h3_system_prompt(mode, frames, seg_count, target, chain_continue, styl
     anti_distort = _anti_distortion_rules(eff_sec)
     if single_target:
         single_rule = (
-            f"\n- Output ONLY the prompt for the requested segment (segment {target} of {seg_count}). "
+            f"\n- Output ONLY the prompt for the single requested target segment specified in the user message "
+            f"(out of {seg_count} segments in total). "
             "Do not write segment marker lines and do not output other segments."
         )
     else:
