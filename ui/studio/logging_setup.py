@@ -111,4 +111,5 @@ def install_excepthooks():
         except Exception:
             pass
 
-    threading.excepthook = _thread_hook
+    if hasattr(threading, "excepthook"):
+        threading.excepthook = _thread_hook
