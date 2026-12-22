@@ -246,7 +246,9 @@ Strict MiniMax-H3 Rules:
 
 SEG_MARKER_SPLIT_RE = re.compile(r"(?m)^[ \t]*(?:-{3,}|={3,})[ \t]*第[ \t]*(\d+)[ \t]*段[ \t]*(?:-{3,}|={3,})[ \t]*$")
 PICTURE_TAG_RE = re.compile(r"<Picture\s+(\d+)>")
-AUDIO_TAG_RE = re.compile(r"<Audio\s+\d+>|\[Tela Studio voice", re.I)
+TELA_VOICE_BLOCK_RE = re.compile(r"\[Tela Studio voice", re.I)
+AUDIO_MANUAL_DEF_RE = re.compile(r"<Audio\s+\d+>\s+is\s+(?:the|a|an)\b", re.I)
+AUDIO_MANUAL_RET_RE = re.compile(r"(?im)^[ \t]*<Audio\s+\d+>[ \t]*:")
 SHOT_TS_RE = re.compile(r"\[Shot\s+(\d+)\][^\n]{0,80}?\bAt\s+(\d{2}):(\d{2})(?:\.(\d{1,3}))?", re.I)
 I2V_HEADER_RE = re.compile(r"^For the target video,\s*at 0\.00 seconds into the target video,\s*<Picture 1>", re.I)
 
@@ -351,8 +353,8 @@ def validate_h3_output(text, mode, frames, segs, target, truncated=False):
         if mode == "i2v" and not I2V_HEADER_RE.search(body.lstrip()):
             warnings.append(f"{prefix}首行缺少 I2VA 官方对齐指令（For the target video, at 0.00 seconds...）")
 
-        if AUDIO_TAG_RE.search(body):
-            warnings.append(f"{prefix}包含了不应手动填写的 <Audio N> 或 [Tela Studio voice] 标签")
+        if TELA_VOICE_BLOCK_RE.search(body) or AUDIO_MANUAL_DEF_RE.search(body) or AUDIO_MANUAL_RET_RE.search(body):
+            warnings.append(f"{prefix}包含了不应手动填写的 <Audio N> 定义/保留行或 [Tela Studio voice] 标签（音色块由程序自动注入）")
 
         # 校验 <Picture N> 是否超出本段实际配置的 subject 集合，以及姿势参考图是否被明确说明
         if mode == "ref" and seg and seg.get("photos"):
