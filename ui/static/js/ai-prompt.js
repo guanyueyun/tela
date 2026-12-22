@@ -2,6 +2,7 @@
 const AI_BATCH_THRESHOLD = 4;
 const AI_BATCH_CONCURRENCY = 3;
 let _aiGenerating = false;
+let _aiLastOptimize = false;
 let _aiDescribing = false;
 let _aiPreparing = false;
 let _aiStatusInfo = null;
@@ -264,6 +265,8 @@ function applyAiSegExMeta(ta, len){
   if (!card) return;
   const btn = card.querySelector("[data-ai-gen-seg]");
   if (btn) btn.textContent = len ? "AI 修改本段" : "AI 生成本段";
+  const optBtn = card.querySelector("[data-ai-opt-seg]");
+  if (optBtn) optBtn.style.display = len ? "" : "none";
   const flag = card.querySelector(".ai-seg-ex-flag");
   if (flag) {
     flag.style.display = len ? "" : "none";
@@ -271,6 +274,18 @@ function applyAiSegExMeta(ta, len){
   }
   const sumLen = card.querySelector(".ai-seg-ex-len");
   if (sumLen) sumLen.textContent = len ? ` · 已有 ${len} 字` : " · 暂无";
+  if (typeof updateAiOptimizeAllBtn === "function") updateAiOptimizeAllBtn();
+}
+
+function updateAiOptimizeAllBtn(){
+  const btn = $("#btnAiOptimizeAll");
+  if (!btn) return;
+  const busy = _aiGenerating || _aiDescribing || _aiPreparing || (typeof _aiMatchingPoses !== "undefined" && _aiMatchingPoses);
+  const exCount = Array.from(document.querySelectorAll("#aiSegList [data-ai-seg-existing]")).filter(ta => (ta.value || "").trim()).length;
+  btn.disabled = !!busy || exCount === 0;
+  btn.title = exCount
+    ? `保留现有提示词的核心内容与设定，按 H3 规范优化全部 ${exCount} 个有提示词的分段（结果先暂存，不会直接覆盖原提示词）`
+    : "当前没有现有提示词可优化；请先在分段中填写现有提示词或先生成提示词";
 }
 
 // 把 AI 弹框各段的「现有提示词」与当前提示词编辑器同步（保留用户手动改过的内容，除非 force）
@@ -329,6 +344,7 @@ function renderAiSegCards(){
       <div class="ai-seg-acts">
         <button type="button" class="ai-ghost-btn" data-ai-desc-seg="${i}" title="根据整体描述与当前配置，让 AI 生成本段描述">✦ AI 生成描述</button>
         ${state.mode !== "t2v" ? `<button type="button" class="ai-ghost-btn" data-ai-pose-seg="${i}" title="从本地姿态库为第 ${i} 段自动挑选并配置姿势参考图">✦ 匹配姿势</button>` : ""}
+        <button type="button" class="ai-ghost-btn" data-ai-opt-seg="${i}" title="保留本段现有提示词的核心内容与设定，按 H3 规范优化表达、结构与台词（结果需点击应用）" ${exLen ? "" : 'style="display:none"'}>✦ AI 优化本段提示词</button>
         <span class="ai-seg-result" data-ai-seg-result="${i}"></span>
         <span class="ai-seg-status" data-ai-seg-status="${i}"></span>
         <button type="button" class="ai-mini-primary" data-ai-gen-seg="${i}">${exLen ? "AI 修改本段" : "AI 生成本段"}</button>
@@ -347,6 +363,9 @@ function renderAiSegCards(){
       if (typeof runAiMatchPoses === "function") runAiMatchPoses(parseInt(btn.dataset.aiPoseSeg, 10));
     };
   });
+  box.querySelectorAll("[data-ai-opt-seg]").forEach(btn => {
+    btn.onclick = () => runAiOptimize(parseInt(btn.dataset.aiOptSeg, 10));
+  });
   box.querySelectorAll("[data-ai-seg-existing]").forEach(ta => {
     ta.oninput = () => {
       ta.dataset.dirty = "1";
@@ -357,6 +376,7 @@ function renderAiSegCards(){
   if (genBtn) genBtn.textContent = n > 1 ? `按配置生成全部 ${n} 段` : "按配置生成提示词";
   _aiFailedSegs = _aiFailedSegs.filter(idx => idx >= 1 && idx <= n);
   updateAiResultIndicators();
+  updateAiOptimizeAllBtn();
 }
 
 function aiResultKey(target){
@@ -506,7 +526,8 @@ function updateAiResultIndicators(){
     if (r.applied) {
       el.innerHTML = `<span class="ai-result-link done" title="第 ${i} 段结果已应用到提示词">已应用</span>`;
     } else {
-      el.innerHTML = `<button type="button" class="ai-result-link" data-ai-view-seg="${i}" title="查看第 ${i} 段已生成的结果">已生成 · 查看</button>`;
+      const doneLabel = r.optimize ? "已优化 · 查看" : "已生成 · 查看";
+      el.innerHTML = `<button type="button" class="ai-result-link" data-ai-view-seg="${i}" title="查看第 ${i} 段${r.optimize ? "优化" : "生成"}的结果">${doneLabel}</button>`;
       const btn = el.querySelector("[data-ai-view-seg]");
       if (btn) btn.onclick = () => openAiResultFor(i);
     }
@@ -676,27 +697,29 @@ function collectAiPayload(target){
 
 function setAiBusyUI(busy){
   const dis = !!busy;
-  ["#btnAiGenerate", "#btnAiRetryFailed", "#btnAiMatchPoses", "#btnAiGenDescs", "#btnAiGenGlobal", "#btnAiRegenerate", "#btnAiApply", "#btnAiReset"].forEach(sel => {
+  ["#btnAiGenerate", "#btnAiRetryFailed", "#btnAiMatchPoses", "#btnAiGenDescs", "#btnAiOptimizeAll", "#btnAiGenGlobal", "#btnAiRegenerate", "#btnAiApply", "#btnAiReset"].forEach(sel => {
     const el = $(sel);
     if (el) el.disabled = dis;
   });
-  document.querySelectorAll("#aiSegList [data-ai-gen-seg], #aiSegList [data-ai-desc-seg], #aiSegList [data-ai-pose-seg]").forEach(b => { b.disabled = dis; });
+  document.querySelectorAll("#aiSegList [data-ai-gen-seg], #aiSegList [data-ai-desc-seg], #aiSegList [data-ai-pose-seg], #aiSegList [data-ai-opt-seg]").forEach(b => { b.disabled = dis; });
+  if (!dis && typeof updateAiOptimizeAllBtn === "function") updateAiOptimizeAllBtn();
 }
 
-function setAiGeneratingBusy(busy, target){
+function setAiGeneratingBusy(busy, target, optimize){
   _aiGenerating = !!busy;
   setAiBusyUI(busy);
   if (!busy) return;
+  const verb = optimize ? "优化" : "生成";
   if (target === "all") {
     const st = $("#aiStatus");
-    if (st) st.textContent = "AI 生成中（全部段），请稍候…";
+    if (st) st.textContent = `AI ${verb}中（全部段），请稍候…`;
   } else if (Array.isArray(target)) {
     const st = $("#aiStatus");
-    if (st) st.textContent = `AI 逐段生成中（0/${target.length} 段）…`;
+    if (st) st.textContent = `AI 逐段${verb}中（0/${target.length} 段）…`;
   } else {
-    setAiSegStatus(target, "AI 生成中…", "run");
+    setAiSegStatus(target, `AI ${verb}中…`, "run");
     const st = $("#aiStatus");
-    if (st) st.textContent = `正在生成第 ${target} 段…`;
+    if (st) st.textContent = `正在${verb}第 ${target} 段…`;
   }
 }
 
@@ -794,13 +817,16 @@ async function runAiDescribe(target){
   }
 }
 
-async function runAiGenerateBatch(payload, targetIndices){
+async function runAiGenerateBatch(payload, targetIndices, opts){
   const total = targetIndices.length;
   if (!total) return;
+  const optimize = !!(opts && opts.optimize);
+  const verb = optimize ? "优化" : "生成";
+  _aiLastOptimize = optimize;
   delete _aiResultCache["all"];
   const st = $("#aiStatus");
   showAiResultView(false);
-  setAiGeneratingBusy(true, targetIndices);
+  setAiGeneratingBusy(true, targetIndices, optimize);
   targetIndices.forEach(idx => setAiSegStatus(idx, "排队中…", "run"));
 
   const ctrl = new AbortController();
@@ -818,7 +844,7 @@ async function runAiGenerateBatch(payload, targetIndices){
     const act = Array.from(active).sort((a, b) => a - b);
     const actText = act.length ? `（进行中：第 ${act.join("、")} 段）` : "";
     const failText = failedList.length ? ` · 失败 ${failedList.length}` : "";
-    st.textContent = `AI 逐段生成中：已完成 ${doneCount}/${total} 段${failText}${actText}…`;
+    st.textContent = `AI 逐段${verb}中：已完成 ${doneCount}/${total} 段${failText}${actText}…`;
   };
   updateBatchStatus();
 
@@ -829,7 +855,7 @@ async function runAiGenerateBatch(payload, targetIndices){
       if (pos >= total) return;
       const segIdx = targetIndices[pos];
       active.add(segIdx);
-      setAiSegStatus(segIdx, "AI 生成中…", "run");
+      setAiSegStatus(segIdx, `AI ${verb}中…`, "run");
       updateBatchStatus();
       try {
         const res = await fetch("/api/ai/prompt", {
@@ -845,17 +871,18 @@ async function runAiGenerateBatch(payload, targetIndices){
         _aiCacheMode = state.mode;
         _aiResultCache[key] = {
           text: data.prompt || "",
-          label: `第 ${segIdx} 段提示词`,
+          label: optimize ? `第 ${segIdx} 段优化提示词` : `第 ${segIdx} 段提示词`,
           model: data.model || "",
           warnings: Array.isArray(data.warnings) ? data.warnings : [],
           ref_used: data.ref_used || { sources: [], chars: 0 },
           voice_refs: (Array.isArray(data.voice_refs) ? data.voice_refs : []).filter(v => parseInt(v.segment, 10) === segIdx),
+          optimize: optimize,
           applied: false,
         };
         if (data.model) lastModel = data.model;
         okCount++;
         _aiFailedSegs = _aiFailedSegs.filter(x => x !== segIdx);
-        setAiSegStatus(segIdx, "生成完成", "ok");
+        setAiSegStatus(segIdx, `${verb}完成`, "ok");
         updateAiResultIndicators();
       } catch (e) {
         if (ctrl.signal.aborted || (e && e.name === "AbortError")) {
@@ -865,7 +892,7 @@ async function runAiGenerateBatch(payload, targetIndices){
         }
         const errMsg = (e && e.message) ? e.message : String(e);
         failedList.push({ index: segIdx, error: errMsg });
-        setAiSegStatus(segIdx, "生成失败", "err", errMsg);
+        setAiSegStatus(segIdx, `${verb}失败`, "err", errMsg);
       } finally {
         active.delete(segIdx);
         if (!aborted) {
@@ -887,7 +914,7 @@ async function runAiGenerateBatch(payload, targetIndices){
   // 把未执行的排队状态清理掉
   targetIndices.forEach(idx => {
     const el = document.querySelector(`[data-ai-seg-status="${idx}"]`);
-    if (el && (el.textContent === "排队中…" || el.textContent === "AI 生成中…")) {
+    if (el && (el.textContent === "排队中…" || el.textContent === "AI 生成中…" || el.textContent === "AI 优化中…")) {
       setAiSegStatus(idx, aborted ? "已取消" : "");
     }
   });
@@ -898,7 +925,7 @@ async function runAiGenerateBatch(payload, targetIndices){
   updateAiResultIndicators();
 
   if (aborted) {
-    if (st) st.textContent = okCount > 0 ? `已取消生成（已完成 ${okCount} 段并已暂存）` : "已取消生成";
+    if (st) st.textContent = okCount > 0 ? `已取消${verb}（已完成 ${okCount} 段并已暂存）` : `已取消${verb}`;
     if (okCount > 0) uiToast(`已取消，已完成的 ${okCount} 段结果已暂存`, "info");
     return;
   }
@@ -906,12 +933,16 @@ async function runAiGenerateBatch(payload, targetIndices){
   if (!failedList.length) {
     const combined = buildCombinedAiResult(payload.segments, lastModel);
     if (combined) {
+      if (optimize) {
+        combined.label = `全部 ${payload.segments.length} 段优化提示词`;
+        combined.optimize = true;
+      }
       openAiResultFor("all");
-      if (st) st.textContent = `生成完成（共 ${payload.segments.length} 段）· ${lastModel}`;
-      uiToast(`AI 提示词已全部生成（共 ${payload.segments.length} 段）`, "ok");
+      if (st) st.textContent = `${verb}完成（共 ${payload.segments.length} 段）· ${lastModel}`;
+      uiToast(optimize ? `AI 提示词已全部优化（共 ${payload.segments.length} 段）` : `AI 提示词已全部生成（共 ${payload.segments.length} 段）`, "ok");
     } else {
-      if (st) st.textContent = `已完成 ${okCount} 段 · ${lastModel}`;
-      uiToast(`已完成 ${okCount} 段提示词生成`, "ok");
+      if (st) st.textContent = `已完成 ${okCount} 段${verb} · ${lastModel}`;
+      uiToast(optimize ? `已完成 ${okCount} 段提示词优化` : `已完成 ${okCount} 段提示词生成`, "ok");
     }
     return;
   }
@@ -920,21 +951,40 @@ async function runAiGenerateBatch(payload, targetIndices){
   if (st) st.textContent = `完成 ${okCount}/${total} 段，${failedList.length} 段失败（可点击「重试失败段」）`;
   const lines = failedList.slice(0, 8).map(f => `第 ${f.index} 段：${f.error}`);
   if (failedList.length > 8) lines.push(`… 另有 ${failedList.length - 8} 段失败`);
+  const resultLinkText = optimize ? "已优化 · 查看" : "已生成 · 查看";
   const head = okCount > 0
-    ? `本次已成功保留 ${okCount} 段结果（可在各分段卡片点「已生成 · 查看」），以下 ${failedList.length} 段生成失败：`
-    : `以下 ${failedList.length} 段生成失败：`;
+    ? `本次已成功保留 ${okCount} 段结果（可在各分段卡片点「${resultLinkText}」），以下 ${failedList.length} 段${verb}失败：`
+    : `以下 ${failedList.length} 段${verb}失败：`;
   uiAlert({
-    title: okCount > 0 ? "部分分段生成失败" : "AI 生成提示词失败",
+    title: okCount > 0 ? `部分分段${verb}失败` : `AI ${optimize ? "优化" : "生成"}提示词失败`,
     desc: head + "\n" + lines.join("\n"),
     note: "可直接点击底部「重试失败段」只重试失败的分段，无需全部重来。",
     type: "error",
   });
 }
 
-async function runAiGenerate(target){
+async function runAiGenerate(target, opts){
   if (_aiGenerating || _aiDescribing || _aiPreparing || (typeof _aiMatchingPoses !== "undefined" && _aiMatchingPoses)) return;
+  const optimize = !!(opts && opts.optimize);
+  const verb = optimize ? "优化" : "生成";
+  _aiLastOptimize = optimize;
   let payload = collectAiPayload(target);
-  if (!payload.global_instruction) {
+  if (optimize) payload.optimize = true;
+  if (optimize) {
+    if (target === "all") {
+      const missing = payload.segments.filter(s => !s.existing).map(s => s.index);
+      if (missing.length) {
+        uiToast(`第 ${missing.join("、")} 段暂无现有提示词，无法优化全部`, "warn");
+        return;
+      }
+    } else {
+      const s = payload.segments.find(x => x.index === target);
+      if (!s || !s.existing) {
+        uiToast(`第 ${target} 段暂无现有提示词，无法优化`, "warn");
+        return;
+      }
+    }
+  } else if (!payload.global_instruction) {
     if (target === "all") {
       if (!payload.segments.some(s => s.instruction || s.existing)) {
         uiToast("请填写整体描述，或至少配置一个分段的描述/现有提示词", "warn");
@@ -948,12 +998,12 @@ async function runAiGenerate(target){
       }
     }
   }
-  if (payload.global_instruction && typeof recordAiGlobalHistory === "function") {
+  if (!optimize && payload.global_instruction && typeof recordAiGlobalHistory === "function") {
     recordAiGlobalHistory(payload.global_instruction, "used");
   }
-  // 若勾选「自动匹配姿势库参考图」，先为尚未配置姿势图的目标分段自动挑选对应姿势参考图
+  // 若勾选「自动匹配姿势库参考图」，先为尚未配置姿势图的目标分段自动挑选对应姿势参考图（优化现有提示词时不改动参考图配置）
   const autoPoseCb = $("#aiUsePoseLib");
-  if (autoPoseCb && autoPoseCb.checked && !autoPoseCb.disabled && state.mode !== "t2v" && typeof runAiMatchPoses === "function") {
+  if (!optimize && autoPoseCb && autoPoseCb.checked && !autoPoseCb.disabled && state.mode !== "t2v" && typeof runAiMatchPoses === "function") {
     const wantSegs = target === "all" ? payload.segments.map(s => s.index) : [parseInt(target, 10)];
     const missingPoseSegs = wantSegs.filter(idx => Number.isFinite(idx) && typeof segHasPosePhoto === "function" && !segHasPosePhoto(idx));
     if (missingPoseSegs.length) {
@@ -997,9 +1047,9 @@ async function runAiGenerate(target){
   if (target === "all" && payload.segments.length > AI_BATCH_THRESHOLD) {
     _aiFailedSegs = [];
     updateAiRetryFailedBtn();
-    return runAiGenerateBatch(payload, payload.segments.map(s => s.index));
+    return runAiGenerateBatch(payload, payload.segments.map(s => s.index), { optimize });
   }
-  setAiGeneratingBusy(true, target);
+  setAiGeneratingBusy(true, target, optimize);
   try {
     _aiAbortCtrl = new AbortController();
     const res = await fetch("/api/ai/prompt", {
@@ -1012,16 +1062,16 @@ async function runAiGenerate(target){
     if (data.error) {
       uiToast(data.error, "error");
       const st = $("#aiStatus");
-      if (st) st.textContent = "生成失败";
+      if (st) st.textContent = `${verb}失败`;
       if (target !== "all") {
-        setAiSegStatus(target, "生成失败", "err", data.error);
+        setAiSegStatus(target, `${verb}失败`, "err", data.error);
       }
       return;
     }
     const key = aiResultKey(target);
     const labelText = target === "all"
-      ? `全部 ${data.segments || payload.segments.length} 段提示词`
-      : `第 ${target} 段提示词`;
+      ? (optimize ? `全部 ${data.segments || payload.segments.length} 段优化提示词` : `全部 ${data.segments || payload.segments.length} 段提示词`)
+      : (optimize ? `第 ${target} 段优化提示词` : `第 ${target} 段提示词`);
     _aiCacheMode = state.mode;
     _aiResultCache[key] = {
       text: data.prompt || "",
@@ -1030,6 +1080,7 @@ async function runAiGenerate(target){
       warnings: Array.isArray(data.warnings) ? data.warnings : [],
       ref_used: data.ref_used || { sources: [], chars: 0 },
       voice_refs: Array.isArray(data.voice_refs) ? data.voice_refs : [],
+      optimize: optimize,
       applied: false,
     };
     if (target !== "all") {
@@ -1047,46 +1098,99 @@ async function runAiGenerate(target){
     updateAiResultIndicators();
     const st = $("#aiStatus");
     if (target === "all") {
-      if (st) st.textContent = `生成完成 · ${data.model || ""}`;
-      uiToast("AI 提示词已生成", "ok");
+      if (st) st.textContent = `${verb}完成 · ${data.model || ""}`;
+      uiToast(optimize ? "AI 提示词优化完成" : "AI 提示词已生成", "ok");
     } else {
-      setAiSegStatus(target, "生成完成", "ok");
-      if (st) st.textContent = `第 ${target} 段生成完成 · ${data.model || ""}`;
-      uiToast(`第 ${target} 段提示词已生成`, "ok");
+      setAiSegStatus(target, `${verb}完成`, "ok");
+      if (st) st.textContent = `第 ${target} 段${verb}完成 · ${data.model || ""}`;
+      uiToast(optimize ? `第 ${target} 段提示词已优化` : `第 ${target} 段提示词已生成`, "ok");
     }
   } catch(e) {
     if (e && e.name === "AbortError") {
       const st = $("#aiStatus");
-      if (st) st.textContent = "已取消生成";
+      if (st) st.textContent = `已取消${verb}`;
       if (target !== "all") {
         setAiSegStatus(target, "已取消");
       }
       return;
     }
-    uiToast("AI 生成失败：" + e, "error");
+    uiToast((optimize ? "AI 优化失败：" : "AI 生成失败：") + e, "error");
     const st = $("#aiStatus");
-    if (st) st.textContent = "生成失败";
+    if (st) st.textContent = `${verb}失败`;
   } finally {
     _aiAbortCtrl = null;
     setAiGeneratingBusy(false, target);
     if (target !== "all") {
       const cs = document.querySelector(`[data-ai-seg-status="${target}"]`);
-      if (cs && cs.textContent === "AI 生成中…") setAiSegStatus(target, "生成失败", "err");
+      if (cs && (cs.textContent === "AI 生成中…" || cs.textContent === "AI 优化中…")) setAiSegStatus(target, `${verb}失败`, "err");
     }
   }
 }
 
 function retryFailedAiSegments(){
   if (_aiGenerating || _aiDescribing || !_aiFailedSegs.length) return;
+  const optimize = !!_aiLastOptimize;
   const payload = collectAiPayload("all");
+  if (optimize) payload.optimize = true;
   const validSet = new Set(payload.segments.map(s => s.index));
-  const targets = _aiFailedSegs.filter(idx => validSet.has(idx));
+  const targets = _aiFailedSegs.filter(idx => {
+    if (!validSet.has(idx)) return false;
+    if (!optimize) return true;
+    const s = payload.segments.find(x => x.index === idx);
+    return !!(s && s.existing);
+  });
   if (!targets.length) {
     _aiFailedSegs = [];
     updateAiRetryFailedBtn();
     return;
   }
-  return runAiGenerateBatch(payload, targets);
+  return runAiGenerateBatch(payload, targets, { optimize });
+}
+
+async function runAiOptimize(target){
+  if (_aiGenerating || _aiDescribing || _aiPreparing || (typeof _aiMatchingPoses !== "undefined" && _aiMatchingPoses)) return;
+  const payload = collectAiPayload(target);
+  if (target !== "all") {
+    const s = payload.segments.find(x => x.index === target);
+    if (!s || !s.existing) {
+      uiToast(`第 ${target} 段暂无现有提示词，无法优化；请先展开填写现有提示词或使用 AI 生成本段`, "warn");
+      return;
+    }
+    return runAiGenerate(target, { optimize: true });
+  }
+  const withEx = payload.segments.filter(s => s.existing);
+  if (!withEx.length) {
+    uiToast("当前没有可优化的现有提示词，请先填写或生成各段提示词", "warn");
+    return;
+  }
+  const missing = payload.segments.filter(s => !s.existing).map(s => s.index);
+  if (missing.length) {
+    const ok = await uiConfirm({
+      title: "部分分段暂无现有提示词",
+      desc: `第 ${missing.join("、")} 段暂无现有提示词，将跳过这些分段，仅优化其余 ${withEx.length} 段。\n优化结果会先暂存，不会直接覆盖原提示词，可逐段查看并应用。`,
+      note: "如需优化所有分段，请先为缺失分段填写或生成现有提示词。",
+      tone: "warn",
+      danger: false,
+      okText: `仅优化其余 ${withEx.length} 段`,
+      cancelText: "取消",
+    });
+    if (!ok) return;
+    if (withEx.length === 1) return runAiGenerate(withEx[0].index, { optimize: true });
+    _aiFailedSegs = [];
+    updateAiRetryFailedBtn();
+    return runAiGenerateBatch(Object.assign({}, payload, { optimize: true }), withEx.map(s => s.index), { optimize: true });
+  }
+  const ok = await uiConfirm({
+    title: "AI 优化所有分段提示词",
+    desc: `将保留各段现有提示词的核心剧情、人物、动作、场景、台词含义与参考图/音色设定，按 H3 规范优化全部 ${payload.segments.length} 段提示词。\n生成结果会先暂存，不会直接覆盖原提示词，可查看后再点击「应用到提示词」。`,
+    note: "若某段现有提示词已经符合规范，只会做轻度润色；优化期间可点击取消。",
+    tone: "warn",
+    danger: false,
+    okText: "开始优化",
+    cancelText: "取消",
+  });
+  if (!ok) return;
+  return runAiGenerate("all", { optimize: true });
 }
 
 function generateAiPrompt(){
@@ -1490,7 +1594,11 @@ function initAiPrompt(){
   $("#btnAiGenerate").onclick = generateAiPrompt;
   const retryFailedBtn = $("#btnAiRetryFailed");
   if (retryFailedBtn) retryFailedBtn.onclick = retryFailedAiSegments;
-  $("#btnAiRegenerate").onclick = () => runAiGenerate(_aiResultTarget || "all");
+  $("#btnAiRegenerate").onclick = () => {
+    const target = _aiResultTarget || "all";
+    const r = _aiResultCache[aiResultKey(target)];
+    return runAiGenerate(target, { optimize: !!(r && r.optimize) });
+  };
   $("#btnAiApply").onclick = applyAiPromptResult;
   $("#btnAiCopy").onclick = copyAiPromptResult;
   const exportBtn = $("#btnAiExportJson");
@@ -1503,6 +1611,8 @@ function initAiPrompt(){
   if (segCount) segCount.oninput = renderAiSegCards;
   const genDescsBtn = $("#btnAiGenDescs");
   if (genDescsBtn) genDescsBtn.onclick = () => runAiDescribe("all");
+  const optAllBtn = $("#btnAiOptimizeAll");
+  if (optAllBtn) optAllBtn.onclick = () => runAiOptimize("all");
   const genGlobalBtn = $("#btnAiGenGlobal");
   if (genGlobalBtn) genGlobalBtn.onclick = () => runAiDescribe("global");
   const cfgBtn = $("#btnAiConfig");

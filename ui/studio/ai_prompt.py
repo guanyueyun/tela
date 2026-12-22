@@ -316,8 +316,8 @@ def switch_ai_model(model_id):
     return ai_status()
 
 
-def build_system_prompt(mode, frames, seg_count, target, chain_continue, style_preset="standard"):
-    return build_h3_system_prompt(mode, frames, seg_count, target, chain_continue, style_preset=style_preset)
+def build_system_prompt(mode, frames, seg_count, target, chain_continue, style_preset="standard", optimize=False):
+    return build_h3_system_prompt(mode, frames, seg_count, target, chain_continue, style_preset=style_preset, optimize=optimize)
 
 
 SEG_MARKER_RE = re.compile(r"^[ \t]*(?:-{3,}|={3,})[ \t]*第[ \t]*(\d+)[ \t]*段[ \t]*(?:-{3,}|={3,})[ \t]*$", re.M)
@@ -370,8 +370,10 @@ def _append_segment_detail(lines, s, mode):
                 elif p.get("voice"):
                     parts.append(
                         f"<Picture {subj}> / <Subject {subj}>（已绑定音色：{p['voice']}，说话人用 (S{subj})；"
-                        "summary 必须以 [reference generation + audio reference] 开头，台词必须写成 "
-                        "<Subject N> (SN) says, <d>[语言] 台词</d>；音色参考块由程序在渲染时自动注入，正文不要写 <Audio> 标签）"
+                        "summary 必须以 [reference generation + audio reference] 开头并提及 <Audio N>，台词必须写成 "
+                        "<Subject N> (SN) says, <d>[语言] 台词</d>；<d> 内必须是真实可读的台词句子，禁止只写呻吟/拟声词/省略号，"
+                        "呻吟喘息写到正文或 overall_soundscape，否则 H3 会直接复用参考音频；"
+                        "音色参考块由程序在渲染时自动注入，正文不要写 <Audio> 标签）"
                     )
                 else:
                     parts.append(f"<Picture {subj}> / <Subject {subj}>（未绑定音色，AI 自动音色）")
@@ -407,9 +409,15 @@ def _append_segment_detail(lines, s, mode):
     lines.append("")
 
 
-def build_user_message(global_instruction, mode, frames, segs, target, chain_continue, ref_context="", focus_target=None):
+def build_user_message(global_instruction, mode, frames, segs, target, chain_continue, ref_context="", focus_target=None, optimize=False):
     lines = []
-    if global_instruction:
+    if optimize:
+        lines.append("当前任务：优化现有提示词（保留原提示词的核心剧情、人物、动作、场景、台词含义与参考图/音色用途，按 H3 规范修复结构与表达，不要无故重写或新增剧情）。")
+        if global_instruction:
+            lines += ["额外优化要求 / 全局描述：", global_instruction, ""]
+        else:
+            lines += ["额外优化要求：无（仅按 H3 规范与画面/时长/参考配置优化）", ""]
+    elif global_instruction:
         lines += ["用户整体要求 / 全局描述：", global_instruction, ""]
     else:
         lines += ["用户整体要求：未填写（请根据各分段配置创作）", ""]
@@ -439,10 +447,17 @@ def build_user_message(global_instruction, mode, frames, segs, target, chain_con
         for s in segs:
             _append_segment_detail(lines, s, mode)
     if target == "all":
-        if len(segs) > 1:
+        if optimize:
+            if len(segs) > 1:
+                lines.append(f"任务：请逐一优化以上全部 {len(segs)} 段的现有提示词，严格使用 --- 第1段 --- 至 --- 第{len(segs)}段 --- 标记，每段完整包含规定字段；保留各段原意与设定，不要新增无关剧情。")
+            else:
+                lines.append("任务：请优化以上现有提示词，保留原意与设定，只按 H3 规范修复结构与表达。")
+        elif len(segs) > 1:
             lines.append(f"任务：请根据以上最终配置生成全部 {len(segs)} 段提示词，严格使用 --- 第1段 --- 至 --- 第{len(segs)}段 --- 标记，每段完整包含规定字段。")
         else:
             lines.append("任务：请根据以上最终配置生成提示词。")
+    elif optimize:
+        lines.append(f"任务：请只输出【第 {target} 段】优化后的提示词，不要输出段标记，也不要输出其他段；必须保留该段现有提示词的核心内容与设定，重点修复 H3 规范、结构与表达，不要无故重写。")
     else:
         lines.append(f"任务：请只输出【第 {target} 段】的提示词，不要输出段标记，也不要输出其他段。")
         ts = next((s for s in segs if s["index"] == target), None)
@@ -966,30 +981,40 @@ def _chat_completion(cfg, system, user, max_tokens=AI_SINGLE_MAX_TOKENS):
 
 
 def _generate_prompt_for_segment(cfg, mode, frames, segs, global_instruction, chain_continue,
-                                 style_preset, ref_text, target):
+                                 style_preset, ref_text, target, optimize=False):
     """逐段生成：只请求目标分段的完整提示词，避免大批量单次输出过长触发网关超时。"""
     t0 = time.time()
-    system = build_system_prompt(mode, frames, len(segs), target, chain_continue, style_preset=style_preset)
+    system = build_system_prompt(mode, frames, len(segs), target, chain_continue, style_preset=style_preset, optimize=optimize)
     user = build_user_message(
         global_instruction, mode, frames, segs, target, chain_continue,
-        ref_context=ref_text, focus_target=target,
+        ref_context=ref_text, focus_target=target, optimize=optimize,
     )
-    log.info("AI 逐段生成开始: 第 %d/%d 段 system_chars=%d user_chars=%d",
-             target, len(segs), len(system), len(user))
+    log.info("AI 逐段%s开始: 第 %d/%d 段 system_chars=%d user_chars=%d",
+             "优化" if optimize else "生成", target, len(segs), len(system), len(user))
     text, truncated = _chat_completion(cfg, system, user, AI_SINGLE_MAX_TOKENS)
     text = strip_voice_prompt(text)
     text = _strip_leading_segment_marker(text)
-    log.info("AI 逐段生成完成: 第 %d/%d 段 耗时=%.2fs chars=%d truncated=%s",
-             target, len(segs), time.time() - t0, len(text), truncated)
+    log.info("AI 逐段%s完成: 第 %d/%d 段 耗时=%.2fs chars=%d truncated=%s",
+             "优化" if optimize else "生成", target, len(segs), time.time() - t0, len(text), truncated)
     return target, text, truncated
 
 
 def generate_ai_prompt(data):
     t0 = time.time()
+    optimize = bool(data.get("optimize"))
     try:
         cfg, mode, frames, segs, global_instruction, chain_continue, target = _resolve_request_context(data)
         if target == "global":
             raise ValueError("目标分段不正确")
+        if optimize:
+            if target == "all":
+                missing = [s["index"] for s in segs if not s["existing"].strip()]
+                if missing:
+                    raise ValueError("第 " + "、".join(str(i) for i in missing) + " 段暂无现有提示词，无法优化全部；请先补全或仅优化有提示词的分段")
+            else:
+                ts = next((s for s in segs if s["index"] == target), None)
+                if not ts or not ts["existing"].strip():
+                    raise ValueError(f"第 {target} 段暂无现有提示词，无法优化")
         if not global_instruction and not any(s["instruction"] or s["existing"] for s in segs):
             raise ValueError("请填写整体描述，或至少配置一个分段的描述/现有提示词")
     except Exception as e:
@@ -998,14 +1023,14 @@ def generate_ai_prompt(data):
     style_preset = normalize_style_preset(data.get("style_preset"))
     use_ref_lib = bool(data.get("use_ref_lib", True))
     log.info(
-        "AI 生成提示词开始: model=%s mode=%s frames=%d segs=%d target=%s chain_continue=%s style=%s ref_lib=%s global_chars=%d seg_instr_chars=%s",
-        cfg["model"], mode, frames, len(segs), target, chain_continue, style_preset, use_ref_lib,
+        "AI %s提示词开始: model=%s mode=%s frames=%d segs=%d target=%s chain_continue=%s style=%s ref_lib=%s global_chars=%d seg_instr_chars=%s",
+        "优化" if optimize else "生成", cfg["model"], mode, frames, len(segs), target, chain_continue, style_preset, use_ref_lib,
         len(global_instruction), [len(s["instruction"]) for s in segs],
     )
     try:
         ref_info = {"text": "", "sources": [], "chars": 0}
         if use_ref_lib and cfg.get("ref_dirs"):
-            query_parts = [global_instruction] + [s["instruction"] for s in segs if s["instruction"]]
+            query_parts = [global_instruction] + [s["instruction"] or (s["existing"][:500] if optimize else "") for s in segs if s["instruction"] or (optimize and s["existing"])]
             ref_info = retrieve_reference_context(
                 cfg["ref_dirs"],
                 mode,
@@ -1014,8 +1039,8 @@ def generate_ai_prompt(data):
                 use_few_shot=True,
             )
         if target == "all" and len(segs) > AI_PARALLEL_THRESHOLD:
-            log.info("AI 段数较多（%d 段 > %d），改为逐段并发生成（并发 %d），避免单次长响应被上游断开",
-                     len(segs), AI_PARALLEL_THRESHOLD, AI_PARALLEL_WORKERS)
+            log.info("AI 段数较多（%d 段 > %d），改为逐段并发%s（并发 %d），避免单次长响应被上游断开",
+                     len(segs), AI_PARALLEL_THRESHOLD, "优化" if optimize else "生成", AI_PARALLEL_WORKERS)
             results = {}
             errors = []
             truncated = False
@@ -1024,7 +1049,7 @@ def generate_ai_prompt(data):
                     pool.submit(
                         _generate_prompt_for_segment,
                         cfg, mode, frames, segs, global_instruction, chain_continue,
-                        style_preset, ref_info["text"], s["index"],
+                        style_preset, ref_info["text"], s["index"], optimize,
                     ): s["index"]
                     for s in segs
                 }
@@ -1050,11 +1075,11 @@ def generate_ai_prompt(data):
                 parts.append(f"--- 第{k}段 ---\n{results[k]}")
             text = "\n\n".join(parts)
         else:
-            system = build_system_prompt(mode, frames, len(segs), target, chain_continue, style_preset=style_preset)
+            system = build_system_prompt(mode, frames, len(segs), target, chain_continue, style_preset=style_preset, optimize=optimize)
             focus = target if target != "all" else None
             user = build_user_message(
                 global_instruction, mode, frames, segs, target, chain_continue,
-                ref_context=ref_info["text"], focus_target=focus,
+                ref_context=ref_info["text"], focus_target=focus, optimize=optimize,
             )
             max_toks = (
                 min(AI_MAX_TOKENS_CAP, max(AI_SINGLE_MAX_TOKENS, len(segs) * 3200))
@@ -1076,8 +1101,8 @@ def generate_ai_prompt(data):
         raise
     for w in warnings:
         log.warning("H3 规范校验提醒: %s", w)
-    log.info("AI 生成提示词完成: 耗时=%.2fs chars=%d warnings=%d truncated=%s ref_sources=%s",
-             time.time() - t0, len(text), len(warnings), truncated, ref_info["sources"])
+    log.info("AI %s提示词完成: 耗时=%.2fs chars=%d warnings=%d truncated=%s ref_sources=%s",
+             "优化" if optimize else "生成", time.time() - t0, len(text), len(warnings), truncated, ref_info["sources"])
     return {
         "prompt": text,
         "model": cfg["model"],
@@ -1088,6 +1113,7 @@ def generate_ai_prompt(data):
         "style_preset": style_preset,
         "truncated": truncated,
         "warnings": warnings,
+        "optimize": optimize,
         "ref_used": {"sources": ref_info["sources"], "chars": ref_info["chars"]},
         "voice_refs": _collect_voice_refs(mode, segs, target),
     }

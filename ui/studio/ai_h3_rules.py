@@ -144,7 +144,7 @@ def _anti_distortion_rules(eff_sec):
     )
 
 
-def build_h3_system_prompt(mode, frames, seg_count, target, chain_continue, style_preset="standard"):
+def build_h3_system_prompt(mode, frames, seg_count, target, chain_continue, style_preset="standard", optimize=False):
     preset_key = normalize_style_preset(style_preset)
     preset_extra = STYLE_PRESETS[preset_key]["extra_rules"]
     single_target = target != "all"
@@ -161,6 +161,19 @@ def build_h3_system_prompt(mode, frames, seg_count, target, chain_continue, styl
         single_rule = ""
 
     extra_block = f"\n{preset_extra}" if preset_extra else ""
+    opt_block = ""
+    if optimize:
+        opt_block = (
+            "\n- OPTIMIZE TASK (IMPORTANT): You are optimizing the existing prompt(s) provided in the user message, NOT writing a new story. "
+            "Preserve the existing core scene, characters, actions, camera intent, setting, props, dialogue meaning, reference-picture roles, and tone; "
+            "do NOT add unrelated plot, characters, or actions. Rewrite and repair the prompt into the required H3 format: English body "
+            "(keep dialogue/lyrics in original language), correct sections and order, accurate <Picture N>/<Subject N>/<Audio N> references, "
+            "correct summary task prefix, and real spoken lines inside <d>...</d>. "
+            "If any <d> line contains only moans, gasps, sighs, interjections, onomatopoeia, or ellipsis strings, replace it with a short real spoken sentence "
+            "that fits the scene (keep the original meaning as much as possible) and move non-verbal vocalizations into detailed_description/overall_soundscape outside <d>. "
+            "Remove any manually written <Audio N> definitions, audio-reference retention lines, or [Tela Studio voice ...] blocks from the existing prompt; the application injects voice blocks automatically. "
+            "If the existing prompt is already compliant, polish lightly rather than rewriting heavily."
+        )
 
     if mode == "ref":
         return f"""You are an expert MiniMax-H3 (Ref2VA full-reference) video+audio prompt writer for Tela Studio.
@@ -194,11 +207,11 @@ Strict MiniMax-H3 Rules:
    - In detailed_description, accurately depict the exact posture, limb placement, and camera angle shown in the pose reference in natural photorealistic terms.
 3. Retention markers: retention_analysis MUST have one line per <Subject N> stating what is referenced and to what degree, using official relation terms: fully_preserved, partially_preserved, attribute_transfer, or weak_reference (include face, body proportions, and wardrobe preservation).
 4. Shots & timeline: Start detailed_description directly with [Shot 1] (NO timestamp on [Shot 1]), establishing overall visual style, lens focal length, lighting, and initial composition. If cutting to another shot, use strictly increasing timestamps within the effective duration (0.00s to {eff_sec:.2f}s), e.g., [Shot 2] At 00:04.500, the camera cuts to... Only cut when introducing a new subject, space, state, viewpoint, or time; otherwise use smooth camera movement with formula: movement type + amplitude + speed (e.g., pushes in with small amplitude at slow speed).
-5. Speakers & dialogue: Speaker IDs follow subject numbers (<Subject 1> -> (S1), <Subject 2> -> (S2), ...). Every spoken, whispered, or sung line MUST be written as: <Subject N> (SN) says, <d>[Chinese] ...</d> (exact words only inside <d>, with the language tag). Never write dialogue only in plain quotes, 「」, or paraphrased speech, and never omit <d> when a character speaks. For off-screen voiceover, write "says in an off-screen voiceover" and note closed lips. Use <scenetrans> for dialogue spanning a cut and <cutoff> for mid-sentence cutoff. Fit dialogue length to {eff_sec:.2f}s.
+5. Speakers & dialogue: Speaker IDs follow subject numbers (<Subject 1> -> (S1), <Subject 2> -> (S2), ...). Every spoken, whispered, or sung line MUST be written as: <Subject N> (SN) says, <d>[Chinese] ...</d> (exact words only inside <d>, with the language tag). Never write dialogue only in plain quotes, 「」, or paraphrased speech, and never omit <d> when a character speaks. Inside <d>, write REAL pronounceable spoken words/sentences only — NEVER put only moans, gasps, sighs, laughter, interjections, onomatopoeia, or ellipsis strings (e.g. 唔……嗯……啊……) inside <d>; describe non-verbal vocalizations in detailed_description/overall_soundscape outside <d>. When a speaker has a bound <Audio N> voice reference, include at least one short real spoken line in <d> for that speaker so H3 synthesizes new speech instead of reusing the reference audio. For off-screen voiceover, write "says in an off-screen voiceover" and note closed lips. Use <scenetrans> for dialogue spanning a cut and <cutoff> for mid-sentence cutoff. Fit dialogue length to {eff_sec:.2f}s.
 6. Audio separation: Do NOT write <Audio N> definitions, [Tela Studio voice ...] blocks, or audio-reference retention lines (the application injects bound voices automatically). overall_soundscape (1-4 sentences) covers ambient, physical, and non-verbal human sounds ONLY (do not repeat dialogue or music). non_diegetic_music (1-3 sentences) covers audience-only background music (instrumentation, tempo, dynamics); write N/A if no music.
-7. Summary task prefix: Start summary: with a bracketed task prefix. Use [reference generation] for reference-based generation; when any <Audio N> voice-timbre reference is bound, use [reference generation + audio reference]. Never use [audio reuse] unless the user explicitly asks to reuse/copy the original audio signal verbatim.
+7. Summary task prefix: Start summary: with a bracketed task prefix. Use [reference generation] for reference-based generation; when any <Audio N> voice-timbre reference is bound, use [reference generation + audio reference]. Never use [audio reuse] unless the user explicitly asks to reuse/copy the original audio signal verbatim. When a voice reference is bound, also mention <Audio N> in summary and cite it in detailed_description where the voice applies, stating it is used strictly as a voice-timbre reference without copying the original signal.
 8. Concrete writing: Write visible or audible events in playback order (320-480 English words for detailed_description). Avoid vague abstract praise. Respect every per-segment instruction and overall requirement; when an existing prompt is provided, preserve its valid structure/details and only modify requested parts.
-9. {anti_distort}{extra_block}{single_rule}
+9. {anti_distort}{extra_block}{single_rule}{opt_block}
 9. Output ONLY the prompt text. No markdown code fences, no explanations outside the prompt.{multi_rules}"""
 
     label = MODE_NAMES.get(mode, mode)
@@ -227,7 +240,7 @@ Strict MiniMax-H3 Rules:
 3. Speakers & dialogue: Assign stable speaker IDs (S1), (S2) in order of first speech; write dialogue inside <d>[Language] ...</d>. Use <scenetrans> across cuts and <cutoff> for cutoffs. Fit dialogue length to {eff_sec:.2f}s.
 4. Audio separation: overall_soundscape (1-4 sentences) summarizes ambient/physical/non-verbal sounds without repeating dialogue or music; non_diegetic_music (1-3 sentences) describes audience-only background music (write N/A if none). Do NOT write <Audio N> labels or [Tela Studio voice ...] blocks.
 5. Concrete writing: integrated_multimodal_description should be 320-480 English words in playback order covering composition, appearance, actions, camera movement, lighting, diegetic sound, and dialogue timing. Respect existing prompts when provided.
-6. {anti_distort}{extra_block}{single_rule}
+6. {anti_distort}{extra_block}{single_rule}{opt_block}
 7. Output ONLY the prompt text. No markdown code fences, no explanations outside the prompt.{multi_rules}"""
 
 
@@ -282,7 +295,24 @@ NEG_QUALITY_RE = re.compile(
 )
 DIALOGUE_AND_QUOTES_RE = re.compile(r"<d>.*?</d>|\"[^\"]*\"|“[^”]*”", re.S)
 DIALOGUE_TAG_RE = re.compile(r"<d>", re.I)
+DIALOGUE_CONTENT_RE = re.compile(r"<d>(.*?)</d>", re.S | re.I)
+NONVERBAL_INTERJECTIONS = set("嗯啊唔哦呜哈呀呃唉嘛喔噢呼喘哼嘶哎诶欸喔噢哼啊")
 CJK_CHAR_RE = re.compile(r"[\u4e00-\u9fff]")
+
+
+def _is_nonverbal_dialogue(content):
+    """判断 <d> 内是否为纯呻吟/拟声词/省略号等非真实台词。"""
+    s = re.sub(r"\[[^\]]*\]", "", content or "")
+    s = re.sub(r"[\s…\.。,，!！?？~～\-—、；;：:'\"“”‘’（）()\[\]【】]+", "", s)
+    if not s:
+        return True
+    if all(ch in NONVERBAL_INTERJECTIONS for ch in s):
+        return True
+    interjections = sum(1 for ch in s if ch in NONVERBAL_INTERJECTIONS)
+    if len(s) >= 2 and interjections / len(s) >= 0.5:
+        return True
+    ellipsis_n = (content or "").count("……") + (content or "").count("...")
+    return ellipsis_n >= 2 and interjections >= 1
 
 
 def validate_h3_output(text, mode, frames, segs, target, truncated=False):
@@ -356,6 +386,15 @@ def validate_h3_output(text, mode, frames, segs, target, truncated=False):
                     warnings.append(f"{prefix}summary 缺少 [audio reference] 任务前缀（已绑定参考音色时需标注，否则模型可能直接复用参考音频）")
                 if not DIALOGUE_TAG_RE.search(body):
                     warnings.append(f"{prefix}已绑定参考音色但正文未使用 <d>[语言] ...</d> 台词标签，可能无法生成新语音而直接复用参考音频")
+                bad_dlg = None
+                for dm in DIALOGUE_CONTENT_RE.finditer(body):
+                    raw_dlg = dm.group(1).strip()
+                    if _is_nonverbal_dialogue(raw_dlg):
+                        bad_dlg = raw_dlg
+                        break
+                if bad_dlg is not None:
+                    snippet = bad_dlg[:40] + ("…" if len(bad_dlg) > 40 else "")
+                    warnings.append(f"{prefix}<d> 台词「{snippet}」仅含呻吟/拟声词或过短，H3 可能直接复用参考音频；请改为真实可读的台词句子，把呻吟/喘息写到正文或 overall_soundscape")
 
         # 校验正文是否误用大段中文（排除 <d> 台词与双引号屏幕文字）
         stripped_body = DIALOGUE_AND_QUOTES_RE.sub("", body)
