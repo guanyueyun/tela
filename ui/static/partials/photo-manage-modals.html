@@ -1,0 +1,112 @@
+<!-- 参考图片批量管理 -->
+<div class="modal-mask" id="photoModal">
+  <div class="modal">
+    <div class="modal-head"><h4>参考图片管理 <span class="hintline" id="mgrCount"></span></h4><button class="link-btn" id="btnPhotoModalClose">关闭</button></div>
+    <div class="modal-body">
+      <div class="mgr-toolbar">
+        <input type="text" id="mgrSearch" placeholder="搜索文件名…">
+        <label style="font-size:12px;color:var(--muted);display:flex;align-items:center;gap:5px;cursor:pointer"><input type="checkbox" id="mgrSelectAll" style="accent-color:var(--accent)">全选</label>
+        <button class="btn gray small" id="btnMgrSetCat" disabled>设置分类</button>
+        <button class="btn red small" id="btnMgrDelete" disabled>删除所选</button>
+        <button class="btn gray small" id="btnMgrUpload">批量上传图片</button>
+        <button class="btn primary small" id="btnMgrAddToCat" style="display:none">＋ 添加图片到此分类</button>
+        <input type="file" id="mgrFileInput" accept="image/*" multiple style="display:none">
+        <input type="file" id="mgrReplaceFile" accept="image/*" style="display:none">
+        <div class="spacer"></div>
+        <span class="hintline" id="mgrStatus"></span>
+      </div>
+      <div class="mgr-catbar" id="mgrCatBar"></div>
+      <div class="mgr-quick-cats" id="mgrQuickCats"></div>
+      <div class="drop-mini" id="mgrDrop">也可以把多张图片拖到这里批量上传</div>
+      <div class="mgr-grid" id="mgrGrid" style="margin-top:12px"></div>
+    </div>
+  </div>
+</div>
+
+<!-- 姿态库选择器 -->
+<div class="modal-mask" id="poseModal">
+  <div class="modal" style="width:min(1320px,96vw)">
+    <div class="modal-head"><h4>姿势参考库 <span class="hintline" id="poseCount"></span><span class="hintline" id="poseTargetHint"></span></h4><button class="link-btn" id="btnPoseModalClose">关闭</button></div>
+    <div class="modal-body">
+      <div class="mgr-toolbar">
+        <input type="text" id="poseSearch" placeholder="搜索姿势名称 / 编号 / 分类 / 角度…">
+        <select id="poseSystem" style="width:190px"><option value="">全部体系</option></select>
+        <select id="poseCategory" style="width:130px"><option value="">全部分类</option></select>
+        <button class="btn gray small" id="btnPoseSearch">搜索</button>
+        <button class="btn gray small" id="btnPoseHide">隐藏图片</button>
+        <div class="spacer"></div>
+        <span class="hintline" id="poseStatus">点击缩略图即可导入并加入参考照片</span>
+      </div>
+      <div class="pose-grid" id="poseGrid"></div>
+      <div style="text-align:center;margin-top:12px"><button class="btn gray small" id="btnPoseMore" style="display:none">加载更多</button></div>
+    </div>
+  </div>
+</div>
+
+<!-- 单段参考图选择（逐段续写） -->
+<div class="modal-mask" id="segPhotoModal">
+  <div class="modal" style="width:min(980px,96vw)">
+    <div class="modal-head"><h4 id="segPhotoTitle">分段参考图</h4><button class="link-btn" id="btnSegPhotoClose">关闭</button></div>
+    <div class="modal-body">
+      <div class="hintline" style="margin-bottom:8px">点击下方已上传图片选择本段参考图（可多选）。勾选「使用主参考图」时，主参考图排在前面、本段图接在后面（&lt;Picture N&gt; 依次编号，最多 8 张）；不勾选则只用本段图。</div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
+        <button class="btn gray small" id="btnSegPhotoClear" style="flex:none">清空本段图（使用主参考图）</button>
+        <button class="btn gray small" id="btnSegPhotoPose" style="flex:none">从姿态库选</button>
+        <label class="seg-usemain" title="勾选：主参考图 + 本段图一起使用；不勾选：只用本段选择的图"><input type="checkbox" id="segUseMain">使用主参考图</label>
+        <span class="hintline" id="segPhotoCount"></span>
+      </div>
+      <div class="replace-bar" id="segCatBar"></div>
+      <div id="segPhotoPool" class="q-photos"></div>
+    </div>
+    <div class="modal-foot"><button class="btn primary small" id="btnSegPhotoDone">完成</button></div>
+  </div>
+</div>
+
+<!-- 一键使用主参考图：按位置替换分段参考图 -->
+<div class="modal-mask" id="segApplyMainModal">
+  <div class="modal" style="width:min(840px,96vw)">
+    <div class="modal-head"><h4>一键使用主参考图 · 按位置替换分段图</h4><button class="link-btn" id="btnSegApplyMainClose">关闭</button></div>
+    <div class="modal-body">
+      <div class="sam-top">
+        <div class="chips" id="samModeChips" style="margin:0">
+          <button type="button" class="chip on" data-sam-mode="replace">按位置替换（推荐）</button>
+          <button type="button" class="chip" data-sam-mode="prepend">前置插入</button>
+        </div>
+        <div class="sam-quick">
+          <button type="button" class="mini-btn" id="btnSamSelectAll">全选主图</button>
+          <button type="button" class="mini-btn" id="btnSamSelectNone">取消全选</button>
+          <button type="button" class="mini-btn" id="btnSamResetSlots" title="将每个主图的目标位置恢复为同编号位置（主1→分段1，主2→分段2…）">重置为同位置</button>
+        </div>
+      </div>
+      <div class="hintline" id="samModeDesc" style="margin:8px 0 10px"></div>
+      <div class="sam-info" id="samVoiceNote" style="display:none"></div>
+      <div class="sam-map-list" id="samMapList"></div>
+      <div class="sam-seg-box">
+        <div class="sam-seg-head">
+          <span class="hintline" id="samSegTitle">生效分段</span>
+          <div class="sam-quick">
+            <button type="button" class="mini-btn" id="btnSamSegAll">全选分段</button>
+            <button type="button" class="mini-btn" id="btnSamSegNone">全不选</button>
+          </div>
+        </div>
+        <div class="sam-seg-chips" id="samSegChips"></div>
+      </div>
+      <div class="sam-err" id="samErr" style="display:none"></div>
+      <div class="sam-warn" id="samWarn" style="display:none"></div>
+      <div class="sam-prev-wrap">
+        <div class="sam-prev-head">
+          <span>替换效果预览（替换前 → 替换后，应用后将自动关闭这些分段的「沿用全部主图」）</span>
+        </div>
+        <div class="sam-preview" id="samPreview"></div>
+      </div>
+    </div>
+    <div class="modal-foot split">
+      <span class="hintline" id="samStatus"></span>
+      <div class="foot-right">
+        <button class="btn gray small" id="btnSegApplyMainCancel">取消</button>
+        <button class="btn primary small" id="btnSegApplyMainConfirm">确认替换</button>
+      </div>
+    </div>
+  </div>
+</div>
+

@@ -1,0 +1,101 @@
+<!-- 替换参考图 -->
+<div class="modal-mask" id="replaceModal">
+  <div class="modal" style="width:min(760px,94vw)">
+    <div class="modal-head"><h4 id="replaceTitle">替换参考图</h4><button class="link-btn" id="btnReplaceClose">关闭</button></div>
+    <div class="modal-body">
+      <div class="hintline" style="margin-bottom:10px">点击图片库中的图片即可替换当前槽位（保持顺序与 &lt;Picture N&gt; 编号不变）；如果所选图片已在其他槽位，则两张互换位置。也可以上传新图片直接替换。</div>
+      <div class="mgr-toolbar">
+        <button class="btn gray small" id="btnReplaceUpload">上传新图片替换</button>
+        <input type="file" id="replaceFileInput" accept="image/*" style="display:none">
+        <div class="spacer"></div>
+        <span class="hintline" id="replaceStatus"></span>
+      </div>
+      <div class="replace-bar" id="replaceCatBar"></div>
+      <div id="replaceGrid" class="mgr-grid replace-grid"></div>
+    </div>
+  </div>
+</div>
+
+<!-- 参考图分类设置 -->
+<div class="modal-mask" id="catModal">
+  <div class="modal" style="width:min(520px,94vw)">
+    <div class="modal-head"><h4 id="catModalTitle">设置分类</h4><button class="link-btn" id="btnCatModalClose">关闭</button></div>
+    <div class="modal-body">
+      <div class="hintline" style="margin-bottom:10px">勾选要归入的分类（可多选）；点右侧 ★ 可设为/取消常用分类，常用分类会在各处优先置顶展示。</div>
+      <div id="catModalList"></div>
+      <div class="cat-new-row">
+        <input type="text" id="catNewName" maxlength="20" placeholder="输入新分类名称直接添加（最多 20 字）…">
+        <label class="seg-usemain" style="padding:5px 9px" title="新建的同时设为常用分类"><input type="checkbox" id="catNewPin" checked>★ 常用</label>
+        <button class="btn gray small" id="btnCatAdd" style="flex:none">添加</button>
+      </div>
+      <div id="catModalPresets" class="preset-chips" style="margin-top:8px"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn gray small" id="btnCatCancel">取消</button>
+      <button class="btn primary small" id="btnCatSave">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- 新增 / 重命名分类弹框 -->
+<div class="modal-mask top-z" id="catEditModal">
+  <div class="modal cat-edit-modal">
+    <div class="modal-head"><h4 id="catEditTitle">新建分类</h4><button class="link-btn" id="btnCatEditClose">关闭</button></div>
+    <div class="modal-body">
+      <div class="field-head"><span>分类名称</span><span id="catEditCounter">0 / 20</span></div>
+      <input type="text" id="catEditInput" maxlength="20" placeholder="例如：女主、姿势、夜景、古风服装…">
+      <div class="field-err" id="catEditErr"></div>
+      <label class="pin-toggle-card">
+        <input type="checkbox" id="catEditPin">
+        <div>
+          <div class="pt-title">★ 设为常用分类</div>
+          <div class="pt-sub">常用分类会置顶排在图片库最前面，并在「管理全部」支持一键快捷归类</div>
+        </div>
+      </label>
+      <div class="preset-wrap" id="catEditPresetsWrap">
+        <div class="hintline">常用分类推荐（点击直接填入，快速添加）：</div>
+        <div class="preset-chips" id="catEditPresets"></div>
+      </div>
+    </div>
+    <div class="modal-foot split">
+      <div style="display:flex;gap:6px;align-items:center">
+        <button class="btn red small" id="btnCatEditDelete" style="display:none">删除此分类</button>
+        <button class="btn gray small" id="btnCatEditAddImg" style="display:none">＋ 添加图片</button>
+      </div>
+      <div class="foot-right">
+        <button class="btn gray small" id="btnCatEditCancel">取消</button>
+        <button class="btn primary small" id="btnCatEditSave">确定</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 向指定分类添加图片（上传 + 从图库勾选） -->
+<div class="modal-mask top-z" id="catAddImgModal">
+  <div class="modal" style="width:min(760px,95vw)">
+    <div class="modal-head"><h4 id="catAddImgTitle">向分类添加图片</h4><button class="link-btn" id="btnCatAddImgClose">关闭</button></div>
+    <div class="modal-body">
+      <div class="drop-mini" id="catAddDrop" style="margin-bottom:12px">点击或拖拽本地图片到这里，上传并自动归入当前分类（支持多选）</div>
+      <input type="file" id="catAddFileInput" accept="image/*" multiple style="display:none">
+      <div class="mgr-toolbar" style="margin-bottom:10px">
+        <div class="chips" id="catAddScope" style="margin:0">
+          <button type="button" class="chip on" data-scope="unassigned">仅看未分类</button>
+          <button type="button" class="chip" data-scope="all">全部未在此分类</button>
+        </div>
+        <input type="text" id="catAddSearch" placeholder="搜索文件名…" style="width:160px;flex:none">
+        <label style="font-size:12px;color:var(--muted);display:flex;align-items:center;gap:5px;cursor:pointer;white-space:nowrap"><input type="checkbox" id="catAddSelectAll" style="accent-color:var(--accent)">全选</label>
+        <div class="spacer"></div>
+        <span class="hintline" id="catAddStatus"></span>
+      </div>
+      <div class="cat-add-grid" id="catAddGrid"></div>
+    </div>
+    <div class="modal-foot split">
+      <span class="hintline" id="catAddCount"></span>
+      <div class="foot-right">
+        <button class="btn gray small" id="btnCatAddImgCancel">关闭</button>
+        <button class="btn primary small" id="btnCatAddImgConfirm" disabled>添加到分类</button>
+      </div>
+    </div>
+  </div>
+</div>
+

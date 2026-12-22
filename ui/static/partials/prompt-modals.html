@@ -1,0 +1,59 @@
+<!-- 提示词放大编辑 -->
+<div class="modal-mask" id="promptModal">
+  <div class="modal">
+    <div class="modal-head"><h4>放大编辑提示词</h4><button class="link-btn" id="btnPromptModalClose">关闭</button></div>
+    <div class="modal-body"><textarea id="promptBig" class="big-textarea" spellcheck="false" placeholder="在这里放大编辑提示词…"></textarea></div>
+    <div class="modal-foot">
+      <button class="btn gray small" id="btnPromptModalCancel">取消</button>
+      <button class="btn primary small" id="btnPromptModalApply">应用到编辑框</button>
+    </div>
+  </div>
+</div>
+
+<!-- 提示词导入模板查看 -->
+<div class="modal-mask" id="templateModal">
+  <div class="modal" style="width:min(900px,96vw)">
+    <div class="modal-head"><h4>提示词导入模板</h4><button class="link-btn" id="btnTemplateModalClose">关闭</button></div>
+    <div class="modal-body">
+      <div class="hintline" style="margin-bottom:10px">支持 <b>.txt</b> 多段（<code>--- 第1段 ---</code> 分隔）或单段纯文本，也支持 <b>.json</b> 格式；保存为 UTF-8 编码后点击「导入提示词」。</div>
+      <textarea id="templateView" class="big-textarea" style="height:52vh;min-height:260px" readonly spellcheck="false"></textarea>
+    </div>
+    <div class="modal-foot">
+      <span class="hintline" id="templateCopyStatus"></span>
+      <button class="btn gray small" id="btnTemplateDownload">下载模板</button>
+      <button class="btn primary small" id="btnTemplateCopy">复制内容</button>
+      <button class="btn gray small" id="btnTemplateModalClose2">关闭</button>
+    </div>
+  </div>
+</div>
+
+<!-- JSON 模板示例与提示词书写建议 -->
+<div class="modal-mask" id="jsonModal">
+  <div class="modal" style="width:min(920px,96vw)">
+    <div class="modal-head"><h4>JSON 模板示例与提示词书写建议</h4><button class="link-btn" id="btnJsonModalClose">关闭</button></div>
+    <div class="modal-body">
+      <div class="hintline" style="margin-bottom:10px">JSON 文件示例（可直接保存为 <b>.json</b> 后点击「导入提示词」）：支持 <code>name</code> / <code>title</code> / <code>mode</code>（ref / i2v / t2v）/ <code>photos</code>（全局参考图）/ <code>segments</code> 数组（每段可写 <code>{"prompt":"…","photos":[…]}</code> 单独指定参考图）；单段可把 <code>segments</code> 换成 <code>text</code>。<code>photos</code> 可填已上传图片文件名、姿态库姿势 id（如 <code>full_sexy_P001_diag</code>）或本地图片绝对路径。</div>
+      <textarea id="jsonTemplateView" class="big-textarea" style="height:38vh;min-height:200px" readonly spellcheck="false"></textarea>
+      <div class="json-tips">
+        <b>提示词书写建议</b>
+        <ol>
+          <li>每段都重复完整的 <code>subject_definitions</code> 与 <code>retention_analysis</code>，用 <code>&lt;Picture 1&gt;</code> / <code>&lt;Subject 1&gt;</code> 引用参考人物，保证跨段长相、发型、妆容、服装一致。</li>
+          <li>每段约 5 秒只安排 1–2 个清晰动作（转身、走近、微笑、摆姿势），动作过多容易模糊或跳变。</li>
+          <li>第 2 段起从上一段结尾的姿态和位置接着写，避免状态矛盾；最后一段适合做收束定格。</li>
+          <li>写清景别、机位与光线，例如 <code>medium shot at 85mm</code>、<code>soft studio lighting</code>、<code>camera slowly pushes in</code>。</li>
+          <li>补充环境声与拟音，例如 <code>quiet studio ambience</code>、<code>fabric rustle</code>，人声与环境声会更自然。</li>
+          <li>多用具体正向描述（颜色、发型、配饰、服装款式），少用空泛形容词和否定词。</li>
+          <li>结构化字段建议保持顺序：<code>subject_definitions</code> → <code>summary</code> → <code>retention_analysis</code> → <code>detailed_description</code> → <code>non_diegetic_music</code>。</li>
+          <li><code>photos</code> 为全局参考图；<code>segments</code> 每段可带自己的 <code>photos</code>，用于多段不同参考图（如每段不同姿势），省略则沿用全局 <code>photos</code> 或主参考图。可选字段：<code>frames</code>（帧数）、<code>merge</code>（是否拼接）、<code>chain_continue</code>（是否段间续写）。</li>
+        </ol>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <span class="hintline" id="jsonCopyStatus"></span>
+      <button class="btn gray small" id="btnJsonDownload">下载 JSON 示例</button>
+      <button class="btn primary small" id="btnJsonCopy">复制 JSON</button>
+      <button class="btn gray small" id="btnJsonModalClose2">关闭</button>
+    </div>
+  </div>
+</div>
+

@@ -1,0 +1,53 @@
+<!-- 通用输入弹框（历史重命名等） -->
+<div class="modal-mask top-z" id="inputModal">
+  <div class="modal" style="width:min(440px,94vw)">
+    <div class="modal-head"><h4 id="inputModalTitle">请输入</h4><button class="link-btn" id="btnInputModalClose">关闭</button></div>
+    <div class="modal-body">
+      <div class="hintline" id="inputModalHint" style="margin-bottom:8px"></div>
+      <input type="text" id="inputModalField" maxlength="80">
+    </div>
+    <div class="modal-foot">
+      <button class="btn gray small" id="btnInputModalCancel">取消</button>
+      <button class="btn primary small" id="btnInputModalOk">确定</button>
+    </div>
+  </div>
+</div>
+
+<div class="theater-mask" id="theaterMask"></div>
+
+<!-- 自定义删除 / 确认弹框 -->
+<div class="modal-mask topmost-z" id="confirmModal">
+  <div class="modal cfm-modal" id="confirmBox">
+    <div class="cfm-head">
+      <div class="cfm-ico" id="confirmIco">⚠</div>
+      <h4 class="cfm-title" id="confirmTitle">请确认</h4>
+      <button class="link-btn" id="btnConfirmClose">关闭</button>
+    </div>
+    <div class="modal-body">
+      <div class="cfm-desc" id="confirmDesc"></div>
+      <div class="cfm-thumbs" id="confirmThumbs" style="display:none"></div>
+      <div class="cfm-names" id="confirmNames" style="display:none"></div>
+      <div class="cfm-note" id="confirmNote" style="display:none"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn gray small" id="btnConfirmCancel">取消</button>
+      <button class="btn primary small" id="btnConfirmOk">确定</button>
+    </div>
+  </div>
+</div>
+
+<!-- 导入参考图缺失提醒 -->
+<div class="modal-mask" id="importWarnModal">
+  <div class="modal" style="width:min(560px,94vw)">
+    <div class="modal-head"><h4>⚠️ 导入提示：部分参考图未找到</h4><button class="link-btn" id="btnImportWarnClose">关闭</button></div>
+    <div class="modal-body">
+      <div class="hintline" id="importWarnIntro"></div>
+      <div class="iw-modal-list" id="importWarnList"></div>
+      <div class="hintline">未找到的图片已在原位置保留「缺失占位」，后续参考图的位置编号（如 <code>&lt;Picture 3&gt;</code>）保持不变。可在左侧图库直接点击补选、点击缺失槽位替换，或使用「一键使用主参考图」按位置批量补齐各段。</div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn primary small" id="btnImportWarnOk">我知道了</button>
+    </div>
+  </div>
+</div>
+

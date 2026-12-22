@@ -1,5 +1,12 @@
 /* Tela Studio · 页面初始化与事件绑定（最后加载） */
 async function init(){
+  try {
+    await loadHtmlPartials();
+  } catch (err) {
+    if (typeof showPartialsLoadError === "function") showPartialsLoadError(err);
+    else console.error(err);
+    return;
+  }
   initVoiceRef();
   initVoiceExtract();
   initPhotoPreview();

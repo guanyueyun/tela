@@ -1,0 +1,157 @@
+<!-- AI 生成提示词 -->
+<div class="modal-mask" id="aiPromptModal">
+  <div class="modal ai-modal">
+    <div class="modal-head">
+      <h4 class="ai-head-title"><span>AI 生成提示词</span><select id="aiModelSwitch" class="ai-model-select" title="切换当前使用的 AI 模型"></select></h4>
+      <div class="ai-head-acts">
+        <button class="link-btn" id="btnAiConfig">模型配置</button>
+        <button class="link-btn" id="btnAiReset" title="清空当前弹窗内的整体描述、分段描述与已生成结果，并恢复默认选项">重置</button>
+        <button class="link-btn" id="btnAiClose">关闭</button>
+      </div>
+    </div>
+
+    <div class="modal-body ai-modal-body">
+      <!-- 配置视图 -->
+      <div class="ai-view" id="aiConfigView">
+        <div class="ai-summary">
+          <label class="ai-sum-item"><span>段数</span><input type="number" id="aiSegCount" min="1" max="20" step="1" value="1"></label>
+          <div class="ai-sum-item"><span>时长</span><span class="ai-sum-val" id="aiDurHint"></span></div>
+          <div class="ai-sum-item"><span>模式</span><span class="ai-sum-val" id="aiModeHint"></span></div>
+          <div class="ai-sum-item"><span>参考图</span><span class="ai-sum-val" id="aiPhotoHint"></span></div>
+          <label class="ai-sum-item">
+            <span>风格规范</span>
+            <select id="aiStylePreset" class="ai-sum-select">
+              <option value="standard">标准 H3 规范</option>
+              <option value="single_shot_pov">单镜头连续 / POV</option>
+              <option value="cinematic">电影感多镜头叙事</option>
+            </select>
+          </label>
+          <div class="ai-sum-item ai-sum-ref-wrap">
+            <label class="ai-sum-check" title="开启后调用 AI 生成描述/提示词时会按关键词检索本地参考库；关闭则不读取参考库">
+              <input type="checkbox" id="aiUseRefLib" checked>
+              <span>调用 AI 时读取参考库</span>
+            </label>
+            <button type="button" class="ai-ref-link" id="aiRefLibHint" title="点击打开模型配置修改参考库目录">未配置</button>
+          </div>
+          <div class="ai-sum-item ai-sum-ref-wrap">
+            <label class="ai-sum-check" title="开启后生成提示词前会自动从本地姿态库为未配置姿势图的分段挑选对应姿势参考图，并在提示词中说明姿势参考；若未能匹配成功会先弹窗询问是否继续">
+              <input type="checkbox" id="aiUsePoseLib" checked>
+              <span>自动匹配姿势库参考图</span>
+            </label>
+            <span class="ai-sum-val" id="aiPoseLibHint">检测中…</span>
+          </div>
+        </div>
+
+        <section class="ai-section">
+          <div class="ai-sec-head">
+            <div class="ai-sec-title"><span class="ai-step">1</span><span>整体描述</span><span class="ai-sec-sub">风格、光线、人物关系、氛围（可选）</span></div>
+            <div class="ai-sec-acts">
+              <button type="button" class="ai-ghost-btn" id="btnAiGlobalHistory" title="查看、复用或管理整体描述历史记录">历史记录<span id="aiGlobalHistCount"></span></button>
+              <button type="button" class="ai-ghost-btn" id="btnAiGenGlobal" title="根据分段描述/现有提示词与当前配置，让 AI 生成或优化整体描述">✦ AI 生成整体描述</button>
+            </div>
+          </div>
+          <textarea id="aiInstruction" class="ai-input" spellcheck="false" placeholder="例如：整体风格温柔写实，暖色傍晚光线，镜头缓慢推近；两个人在阳光咖啡馆对话…"></textarea>
+        </section>
+
+        <section class="ai-section ai-sec-grow">
+          <div class="ai-sec-head">
+            <div class="ai-sec-title"><span class="ai-step">2</span><span>分段配置</span><span class="ai-sec-sub">自动带入各段参考图、音色、时长与衔接方式</span></div>
+            <div class="ai-sec-acts">
+              <button type="button" class="ai-ghost-btn" id="btnAiMatchPoses" title="根据整体描述与各段描述，自动从本地姿态库为每个分段挑选并配置对应姿势参考图">✦ AI 匹配姿势参考图</button>
+              <button type="button" class="ai-ghost-btn" id="btnAiGenDescs" title="根据整体描述和当前分段配置，让 AI 生成各段描述">✦ AI 生成全部分段描述</button>
+            </div>
+          </div>
+          <div id="aiSegList" class="ai-seg-list"></div>
+        </section>
+      </div>
+
+      <!-- 结果视图 -->
+      <div class="ai-view" id="aiResultView" hidden>
+        <div class="ai-result-bar">
+          <div class="ai-result-title"><span class="ai-step">3</span><span id="aiResultLabel">生成结果</span></div>
+          <span class="ai-result-hint">可直接编辑后再应用或导出</span>
+        </div>
+        <div id="aiValidationBox" class="ai-val-box" hidden></div>
+        <textarea id="aiResult" class="ai-output" spellcheck="false" placeholder="生成结果将显示在这里…"></textarea>
+      </div>
+    </div>
+
+    <div class="ai-modal-foot">
+      <span class="ai-foot-status" id="aiStatus"></span>
+      <div class="ai-foot-acts" id="aiConfigActs">
+        <button type="button" class="btn gray small" id="btnAiRetryFailed" hidden>重试失败段</button>
+        <button type="button" class="btn gray small" id="btnAiViewResult" hidden>查看生成结果</button>
+        <button type="button" class="btn gray small" id="btnAiCancel">取消</button>
+        <button type="button" class="btn primary small" id="btnAiGenerate">按配置生成提示词</button>
+      </div>
+      <div class="ai-foot-acts" id="aiResultActs" hidden>
+        <button type="button" class="btn gray small" id="btnAiBack">返回修改</button>
+        <button type="button" class="btn gray small" id="btnAiCopy">复制结果</button>
+        <button type="button" class="btn gray small" id="btnAiExportJson" title="按 7860 兼容格式导出 .json 文件">导出 JSON</button>
+        <button type="button" class="btn gray small" id="btnAiRegenerate">重新生成</button>
+        <button type="button" class="btn primary small" id="btnAiApply">应用到提示词</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 整体描述历史记录 -->
+<div class="modal-mask top-z" id="aiGlobalHistoryModal">
+  <div class="modal ai-gh-modal">
+    <div class="modal-head">
+      <h4 class="ai-head-title"><span>整体描述历史记录</span><span class="ai-model-chip" id="aiGhCount"></span></h4>
+      <button class="link-btn" id="btnAiGhClose">关闭</button>
+    </div>
+    <div class="modal-body ai-gh-body">
+      <div class="ai-gh-bar">
+        <input type="text" id="aiGhSearch" class="ai-cfg-input ai-gh-search" spellcheck="false" placeholder="搜索历史整体描述或名称…">
+        <button type="button" class="btn primary small" id="btnAiGhSaveCur">保存当前描述</button>
+        <button type="button" class="btn gray small" id="btnAiGhClear">清空历史</button>
+      </div>
+      <div id="aiGhList" class="ai-gh-list"></div>
+    </div>
+  </div>
+</div>
+
+<!-- AI 模型配置 -->
+<div class="modal-mask top-z" id="aiConfigModal">
+  <div class="modal" style="width:min(560px,96vw)">
+    <div class="modal-head"><h4>AI 模型配置</h4><button class="link-btn" id="btnAiCfgClose">关闭</button></div>
+    <div class="modal-body">
+      <div class="hintline" style="margin-bottom:10px">配置保存在本地 <code>ui/ai_config.json</code>（不会提交到仓库）；若设置了环境变量 TELA_AI_*，环境变量优先。可保存多个模型方案，在生成弹窗右上角随时切换。</div>
+      <div class="label"><span>模型方案</span></div>
+      <div class="ai-cfg-model-row">
+        <select id="aiCfgModelSelect" class="ai-cfg-input"></select>
+        <button type="button" class="btn gray small" id="btnAiCfgNew">新建</button>
+        <button type="button" class="btn gray small" id="btnAiCfgDelete">删除</button>
+      </div>
+      <div class="label" style="margin-top:10px"><span>方案名称（显示在切换列表）</span></div>
+      <input type="text" id="aiCfgName" class="ai-cfg-input" spellcheck="false" placeholder="例如：DeepSeek 日常 / Gemini 长上下文 / 本地模型">
+      <div class="label" style="margin-top:10px"><span>接口地址</span></div>
+      <input type="text" id="aiCfgBaseUrl" class="ai-cfg-input" spellcheck="false" placeholder="https://api.initapi.ai/v1">
+      <div class="label" style="margin-top:10px"><span>API Key</span></div>
+      <input type="password" id="aiCfgKey" class="ai-cfg-input" autocomplete="off" spellcheck="false" placeholder="留空表示不修改已保存的 Key">
+      <div class="hintline" id="aiCfgKeyHint" style="margin-top:4px"></div>
+      <div class="label" style="margin-top:10px"><span>模型名称</span></div>
+      <input type="text" id="aiCfgModel" class="ai-cfg-input" spellcheck="false" placeholder="deepseek-v4.1-flash-abliterated">
+      <div class="label" style="margin-top:10px"><span>思考模式（推理模型）</span></div>
+      <select id="aiCfgReasoning" class="ai-cfg-input">
+        <option value="auto">自动优化（推荐：关闭冗长思考，更快且不易耗尽长度）</option>
+        <option value="default">跟随模型默认（保留思考链，自动增大输出上限）</option>
+        <option value="low">低强度思考（low）</option>
+        <option value="medium">中强度思考（medium）</option>
+        <option value="high">高强度思考（high）</option>
+      </select>
+      <div class="hintline" style="margin-top:4px">针对带思考链的模型（如 deepseek-v4.1 / R1 等）；普通模型会自动兼容忽略。</div>
+      <div class="label" style="margin-top:10px"><span>本地参考库目录（可选，每行一个，支持绝对路径或相对项目根目录路径）</span></div>
+      <textarea id="aiCfgRefDirs" class="ai-cfg-input ai-cfg-textarea" rows="3" spellcheck="false" placeholder="例如：D:\code\AI\提示词\视频\nsfw 或 .\ref_prompts&#10;留空也能正常生成；支持 .md / .txt 词库与 7860 .json 范例"></textarea>
+      <div class="hintline" id="aiCfgRefHint" style="margin-top:4px"></div>
+      <div class="mgr-toolbar" style="margin:14px 0 0">
+        <button type="button" class="btn primary small" id="btnAiCfgSave">保存配置</button>
+        <button type="button" class="btn gray small" id="btnAiCfgCancel">取消</button>
+        <span class="hintline" id="aiCfgStatus"></span>
+      </div>
+    </div>
+  </div>
+</div>
+

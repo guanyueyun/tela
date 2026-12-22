@@ -1,0 +1,49 @@
+<!-- 历史记录：查看/编辑生成提示词、导入与继续/再生成 -->
+<div class="modal-mask" id="histPromptModal">
+  <div class="modal" style="width:min(900px,96vw)">
+    <div class="modal-head"><h4 id="hpTitle">编辑 / 查看提示词</h4><button class="link-btn" id="btnHpClose">关闭</button></div>
+    <div class="modal-body">
+      <div class="hp-meta" id="hpMeta"></div>
+      <div class="hp-warn" id="hpWarn"></div>
+      <div class="hp-toolbar" id="hpToolbar">
+        <div class="hp-nav" id="hpNav"></div>
+        <button type="button" class="mini-btn accent" id="btnHpAddSeg" style="display:none;margin:0;white-space:nowrap" title="增加一段未运行的提示词（最多 20 段）">＋ 增加一段</button>
+      </div>
+      <div class="hp-list" id="hpList"></div>
+    </div>
+    <div class="hp-foot">
+      <div class="hp-foot-top">
+        <span class="hintline" id="hpStatus"></span>
+        <label class="hp-seed-opt" title="勾选后「再生成一份」会使用新随机种子生成不同画面；取消则沿用原种子"><input type="checkbox" id="hpNewSeed" checked>再生成时换随机种子</label>
+      </div>
+      <div class="hp-foot-acts">
+        <div class="hp-foot-grp">
+          <button class="btn gray small" id="btnHpCopyAll">复制全部</button>
+          <button class="btn gray small" id="btnHpExportTxt">导出 TXT</button>
+          <button class="btn gray small" id="btnHpExportJson">导出 JSON</button>
+          <button class="btn gray small" id="btnHpSaveLib" title="保存到左侧提示词库下拉列表，方便下次直接选用">保存到提示词库</button>
+          <button class="btn gray small" id="btnHpApply" title="导入到左侧提示词编辑区（含多段提示词与参考图）">导入到编辑区</button>
+        </div>
+        <div class="hp-foot-grp">
+          <button class="btn primary small" id="btnHpSave">保存修改</button>
+          <button class="btn green small" id="btnHpResume" style="display:none" title="保留已有分段，从下一未完成段继续生成">▶ 继续生成</button>
+          <button class="btn purple small" id="btnHpRegen" title="用当前提示词和参数直接生成一份新视频">再生成一份</button>
+          <button class="btn gray small" id="btnHpClose2">关闭</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 队列 / 删除列表：查看与编辑提示词 -->
+<div class="modal-mask" id="qPromptModal">
+  <div class="modal" style="width:min(900px,96vw)">
+    <div class="modal-head"><h4 id="qPromptTitle">查看/编辑提示词</h4><button class="link-btn" id="btnQPromptClose">关闭</button></div>
+    <div class="modal-body"><div id="qPromptFields" class="stack"></div></div>
+    <div class="modal-foot">
+      <button class="btn gray small" id="btnQPromptCancel">取消</button>
+      <button class="btn primary small" id="btnQPromptSave">保存</button>
+    </div>
+  </div>
+</div>
+
