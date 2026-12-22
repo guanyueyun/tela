@@ -848,10 +848,11 @@
   <div class="modal" style="width:min(720px,96vw)">
     <div class="modal-head"><h4>音色管理 <span class="hintline" id="voiceCount"></span></h4><button class="link-btn" id="btnVoiceModalClose">关闭</button></div>
     <div class="modal-body">
-      <div class="hintline" style="margin-bottom:10px">上传参考音频作为音色库；在任意参考图片上点击「音色 / ♪」即可绑定或更换。生成时用到已绑定音色的参考图会自动使用该音色，未绑定的图片使用 AI 自动音色。</div>
+      <div class="hintline" style="margin-bottom:10px">上传参考音频或从视频 / 音频中提取音色加入音色库；在任意参考图片上点击「音色 / ♪」即可绑定或更换。生成时用到已绑定音色的参考图会自动使用该音色，未绑定的图片使用 AI 自动音色。</div>
       <div class="mgr-toolbar" style="margin-bottom:10px">
         <button type="button" class="btn primary small" id="btnVoiceUpload">上传音色音频</button>
         <input type="file" id="voiceUploadInput" accept=".wav,.mp3,.m4a,.aac,.flac,.ogg,audio/*" multiple style="display:none">
+        <button type="button" class="btn gray small" id="btnVoiceExtract" title="从视频或音频中提取音轨保存为音色参考">提取音色</button>
         <span class="hintline" id="voiceStatus"></span>
       </div>
       <div id="voiceList" class="voice-list"></div>
@@ -893,6 +894,53 @@
   </div>
 </div>
 
+<!-- 音色提取 -->
+<div class="modal-mask top-z" id="voiceExtractModal">
+  <div class="modal" style="width:min(680px,96vw)">
+    <div class="modal-head"><h4>提取音色</h4><button class="link-btn" id="btnVoiceExtractClose">关闭</button></div>
+    <div class="modal-body">
+      <div class="hintline" style="margin-bottom:10px">从视频或音频中提取音轨保存到音色库：支持 MP4 / MOV / MKV / WEBM / AVI 等视频与 WAV / MP3 / M4A / AAC / FLAC / OGG 音频，可截取其中一段清晰人声，输出为单声道 44.1kHz WAV。</div>
+      <div class="chips" id="voiceExtractModeChips" style="margin-bottom:10px">
+        <button type="button" class="chip on" data-ve-mode="local">本地文件</button>
+        <button type="button" class="chip" data-ve-mode="history">历史作品</button>
+      </div>
+      <div id="vePaneLocal">
+        <div class="voice-extract-drop" id="voiceExtractDrop">
+          <input type="file" id="voiceExtractFile" accept=".mp4,.mov,.mkv,.webm,.avi,.m4v,.flv,.wmv,.ts,.3gp,.wav,.mp3,.m4a,.aac,.flac,.ogg,video/*,audio/*" style="display:none">
+          <b id="voiceExtractFileName">点击选择或拖拽视频 / 音频文件</b>
+          <span class="hintline">单个文件最大 120 MB</span>
+        </div>
+      </div>
+      <div id="vePaneHistory" hidden>
+        <div class="label"><span>选择历史作品视频</span><span class="hintline" id="voiceExtractSourceHint"></span></div>
+        <select id="voiceExtractSource"><option value="">加载中…</option></select>
+      </div>
+      <div class="voice-extract-grid">
+        <div>
+          <div class="label"><span>音色名称</span><span class="hintline">可选</span></div>
+          <input type="text" id="voiceExtractTitle" maxlength="120" placeholder="留空则使用文件 / 作品名">
+        </div>
+        <div>
+          <div class="label"><span>开始时间（秒）</span><span class="hintline">可选</span></div>
+          <input type="number" id="voiceExtractStart" min="0" step="0.1" placeholder="如 0">
+        </div>
+        <div>
+          <div class="label"><span>结束时间（秒）</span><span class="hintline">可选</span></div>
+          <input type="number" id="voiceExtractEnd" min="0" step="0.1" placeholder="如 15">
+        </div>
+      </div>
+      <div class="hintline">起止时间留空 = 提取整段音频（最长 9 分钟）；建议截取 5–30 秒清晰人声，音色参考效果更好。</div>
+      <div class="voice-extract-foot">
+        <span class="hintline" id="voiceExtractStatus"></span>
+        <div class="voice-extract-acts">
+          <button type="button" class="btn gray small" id="btnVoiceExtractCancel">取消</button>
+          <button type="button" class="btn primary small" id="btnVoiceExtractRun">开始提取</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
 <div class="ui-toast-stack" id="uiToastStack" aria-live="polite"></div>
 
 <script src="/static/js/core.js"></script>
@@ -907,6 +955,7 @@
 <script src="/static/js/player.js"></script>
 <script src="/static/js/queue.js"></script>
 <script src="/static/js/voice-ref.js"></script>
+<script src="/static/js/voice-extract.js"></script>
 <script src="/static/js/photo-preview.js"></script>
 <script src="/static/js/ai-prompt.js"></script>
 <script src="/static/js/ai-poselib.js"></script>

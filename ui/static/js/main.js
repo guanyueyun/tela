@@ -1,6 +1,7 @@
 /* Tela Studio · 页面初始化与事件绑定（最后加载） */
 async function init(){
   initVoiceRef();
+  initVoiceExtract();
   initPhotoPreview();
   initAiPrompt();
   initAiPoseMatch();
@@ -202,6 +203,7 @@ async function init(){
     }
     if (e.key === "Escape") {
       if ($("#confirmModal").classList.contains("open")) { closeConfirmModal(false); return; }
+      if ($("#voiceExtractModal").classList.contains("open")) { closeVoiceExtractModal(); return; }
       if ($("#voicePickModal").classList.contains("open")) { closeVoicePickModal(); return; }
       if ($("#photoPreviewModal").classList.contains("open")) { closePhotoPreview(); return; }
       if ($("#aiConfigModal").classList.contains("open")) { closeAiConfigModal(); return; }

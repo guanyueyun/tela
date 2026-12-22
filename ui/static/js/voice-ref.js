@@ -73,7 +73,7 @@ function renderVoiceManagerList(){
   if (!list) return;
   if (cnt) cnt.textContent = state.voices.length ? `共 ${state.voices.length} 个音色` : "";
   if (!state.voices.length) {
-    list.innerHTML = '<div class="voice-empty">还没有音色。点击上方「上传音色音频」，支持 WAV / MP3 / M4A / AAC / FLAC / OGG，单个最大 50 MB。</div>';
+    list.innerHTML = '<div class="voice-empty">还没有音色。点击上方「上传音色音频」直接上传，或点击「提取音色」从视频 / 音频中提取。支持 WAV / MP3 / M4A / AAC / FLAC / OGG，单个最大 50 MB。</div>';
     return;
   }
   list.innerHTML = state.voices.map(v => {
