@@ -110,6 +110,8 @@ async function init(){
 
   // 参考图片批量管理
   $("#btnPhotoManage").onclick = openPhotoModal;
+  const btnPhotoFs = $("#btnPhotoFullscreen");
+  if (btnPhotoFs) btnPhotoFs.onclick = () => toggleModalFullscreen("photoModal", "btnPhotoFullscreen");
   $("#btnPhotoModalClose").onclick = closePhotoModal;
   $("#mgrSearch").oninput = () => { state.mgrKeyword = $("#mgrSearch").value; renderMgrGrid(); };
   $("#mgrSelectAll").onchange = () => {
@@ -233,7 +235,10 @@ async function init(){
         if ($("#voiceModal").classList.contains("modal-fullscreen") && typeof setModalFullscreen === "function") { setModalFullscreen("voiceModal", "btnVoiceFullscreen", false); return; }
         closeVoiceModal(); return;
       }
-      if ($("#photoModal").classList.contains("open")) { closePhotoModal(); return; }
+      if ($("#photoModal").classList.contains("open")) {
+        if ($("#photoModal").classList.contains("modal-fullscreen") && typeof setModalFullscreen === "function") { setModalFullscreen("photoModal", "btnPhotoFullscreen", false); return; }
+        closePhotoModal(); return;
+      }
       if (playerState.theater) { toggleTheater(false); return; }
       closePromptModal(); closeTemplateModal(); closeJsonModal();
       return;

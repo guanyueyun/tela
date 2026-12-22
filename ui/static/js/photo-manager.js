@@ -12,10 +12,14 @@ function openPhotoModal(){
   state.mgrCatFilter = "";
   $("#mgrSearch").value = "";
   $("#mgrStatus").textContent = "";
+  if (typeof setModalFullscreen === "function") setModalFullscreen("photoModal", "btnPhotoFullscreen", false);
   renderMgrGrid();
   $("#photoModal").classList.add("open");
 }
-function closePhotoModal(){ $("#photoModal").classList.remove("open"); }
+function closePhotoModal(){
+  $("#photoModal").classList.remove("open");
+  if (typeof setModalFullscreen === "function") setModalFullscreen("photoModal", "btnPhotoFullscreen", false);
+}
 
 function mgrFiltered(){
   const kw = state.mgrKeyword.trim().toLowerCase();
