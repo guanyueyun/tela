@@ -21,7 +21,8 @@ function updateQueueStartBtn(){
   const btn = $("#btnQueueStart");
   if (!btn) return;
   const show = !state.running && (state.queue || []).length > 0;
-  btn.style.display = show ? "inline-flex" : "none";
+  const display = show ? "inline-flex" : "none";
+  if (btn.style.display !== display) btn.style.display = display;
 }
 let _queueBusy = false;
 async function startQueueNow(){
@@ -53,12 +54,17 @@ function renderQueueList(data){
   const qbox = $("#queueList"), tbox = $("#trashList");
   if (!qbox || !tbox) return;
   const qc = $("#queueCount"), tc = $("#trashCount");
-  if (qc) qc.textContent = q.length ? `（${q.length} 个等待中${state.running ? "" : " · 点击右侧按钮开始执行"}）` : "";
-  if (tc) tc.textContent = tr.length ? `（${tr.length} 个已删除）` : "";
+  const setTxt = (el, txt) => { if (el && el.textContent !== txt) el.textContent = txt; };
+  setTxt(qc, q.length ? `（${q.length} 个等待中${state.running ? "" : " · 点击右侧按钮开始执行"}）` : "");
+  setTxt(tc, tr.length ? `（${tr.length} 个已删除）` : "");
   updateQueueStartBtn();
   const qb = $("#queueTabBadge"), tb = $("#trashTabBadge");
-  if (qb) qb.textContent = q.length ? String(q.length) : "";
-  if (tb) tb.textContent = tr.length ? String(tr.length) : "";
+  setTxt(qb, q.length ? String(q.length) : "");
+  setTxt(tb, tr.length ? String(tr.length) : "");
+  const qSig = JSON.stringify(q), tSig = JSON.stringify(tr);
+  if (state._queueSig === qSig && state._trashSig === tSig) return;
+  state._queueSig = qSig;
+  state._trashSig = tSig;
   if (!q.length) {
     qbox.innerHTML = '<div class="hintline">队列为空，任务运行中时点击「开始生成」会自动加入队列，或点击「加入队列」暂存后统一执行</div>';
   } else {

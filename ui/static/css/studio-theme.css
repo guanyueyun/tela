@@ -282,16 +282,13 @@ textarea::placeholder,input::placeholder{color:#5e6c85}
 }
 .progress-card .bar .fill{
   background:linear-gradient(90deg,#5b8cff 0%,#8b6bff 55%,#5b8cff 100%);
-  background-size:200% 100%;
   box-shadow:0 0 12px rgba(91,140,255,.45);
 }
-.progress-card .head.running + .bar .fill{
-  animation:barShimmer 2.2s linear infinite;
-}
-.progress-card .head.running + .bar.indet .fill{
-  animation:indet 1.5s ease-in-out infinite;
-}
-@keyframes barShimmer{0%{background-position:200% 0}100%{background-position:0 0}}
+/* 生成运行中关闭整页高开销滤镜（顶部/操作栏/缩略图操作条），避免浏览器持续模糊合成与 GPU 推理争抢资源 */
+body.job-running header,
+body.job-running .action-bar,
+body.job-running .photo-item .pacts,
+body.job-running .drop-thumb .acts{backdrop-filter:none}
 
 /* 播放器空态与快捷键提示 */
 .empty-keys{

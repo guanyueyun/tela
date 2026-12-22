@@ -452,7 +452,9 @@ async function init(){
   // 提示词实时字数统计与一键复制
   const updatePromptCharCount = () => {
     const el = $("#promptCharCount"), ta = $("#prompt");
-    if (el && ta) el.textContent = `${ta.value.length} 字`;
+    if (!el || !ta) return;
+    const txt = `${ta.value.length} 字`;
+    if (el.textContent !== txt) el.textContent = txt;
   };
   const promptTa = $("#prompt");
   if (promptTa) {
@@ -498,6 +500,8 @@ async function init(){
   $("#btnClearLog").onclick = () => {
     const lines = (state.lastJobSnapshot && Array.isArray(state.lastJobSnapshot.log)) ? state.lastJobSnapshot.log.length : 0;
     state.logClearOffset = lines;
+    state.logShown = [];
+    state.logDomCount = 0;
     $("#log").textContent = "日志已清空";
   };
 

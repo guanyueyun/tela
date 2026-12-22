@@ -205,13 +205,19 @@ function renderExtendSources(){
   updateChainUI();
   if (playerState.current) updateExtendActionBtn(playerState.current.name);
 }
+function setElText(el, text){
+  if (el && el.textContent !== text) el.textContent = text;
+}
+
 function updateButtons(){
   const run = state.running;
   $("#btnRender").disabled = false;
   $("#btnRender").textContent = "开始生成";
   const enq = $("#btnEnqueue");
   if (enq) enq.disabled = false;
-  $("#btnCancel").style.display = run ? "block" : "none";
+  const cancelDisplay = run ? "block" : "none";
+  if ($("#btnCancel").style.display !== cancelDisplay) $("#btnCancel").style.display = cancelDisplay;
+  document.body.classList.toggle("job-running", !!run);
   updateQueueStartBtn();
 }
 
@@ -327,7 +333,7 @@ async function stopRender(){
     icon: "⏹",
     okText: "确认停止",
   }))) return;
-  $("#phase").innerHTML = '<span class="spin"></span>正在停止…';
+  setElText($("#phaseText"), "正在停止…");
   try {
     const res = await fetch("/api/cancel", { method:"POST" });
     const data = await res.json().catch(() => ({}));
@@ -336,6 +342,79 @@ async function stopRender(){
     uiToast("发送停止指令失败：" + e, "error");
   }
   setTimeout(pollJob, 300);
+}
+
+function appendLogLines(frag, lines, needSep){
+  lines.forEach((l, idx) => {
+    if (idx > 0 || needSep) frag.appendChild(document.createTextNode("\n"));
+    const span = document.createElement("span");
+    if (/error|failed|out of memory/i.test(l) || l.startsWith("[已停止]")) span.className = "bad";
+    else if (l.startsWith("window_step")) span.className = "hi";
+    span.textContent = l;
+    frag.appendChild(span);
+  });
+}
+
+function findLogOverlap(shown, lines){
+  // 快照只保留最近 400 行，窗口可能向前滚动；优先按“已显示内容是新快照前缀”快速匹配
+  const maxK = Math.min(shown.length, lines.length);
+  for (let k = maxK; k > 0; k--) {
+    if (shown[shown.length - 1] !== lines[k - 1]) continue;
+    let ok = true;
+    for (let i = 0; i < k; i++) {
+      if (shown[shown.length - k + i] !== lines[i]) { ok = false; break; }
+    }
+    if (ok) return k;
+  }
+  return 0;
+}
+
+/* 日志增量渲染：只追加新行，避免每次轮询整块重建 innerHTML */
+function renderJobLog(job){
+  const log = $("#log");
+  if (!log) return;
+  const allLines = job.log || [];
+  const offset = Math.min(allLines.length, state.logClearOffset || 0);
+  const lines = allLines.slice(offset);
+  if (!lines.length) {
+    if (offset > 0 && (state.logShown || []).length) {
+      log.textContent = "日志已清空";
+      state.logShown = [];
+      state.logDomCount = 0;
+    }
+    return;
+  }
+  const shown = state.logShown || [];
+  const overlap = shown.length ? findLogOverlap(shown, lines) : 0;
+  const nearBottom = (log.scrollHeight - log.scrollTop - log.clientHeight) < 42;
+  if (overlap === 0) {
+    const frag = document.createDocumentFragment();
+    appendLogLines(frag, lines, false);
+    log.textContent = "";
+    log.appendChild(frag);
+    state.logShown = lines.slice();
+    state.logDomCount = lines.length;
+  } else if (overlap < lines.length) {
+    const added = lines.slice(overlap);
+    const frag = document.createDocumentFragment();
+    appendLogLines(frag, added, true);
+    log.appendChild(frag);
+    let domCount = (state.logDomCount || 0) + added.length;
+    while (domCount > 500) {
+      const first = log.firstChild;
+      if (!first) break;
+      log.removeChild(first);
+      if (log.firstChild && log.firstChild.nodeType === 3) log.removeChild(log.firstChild);
+      domCount--;
+    }
+    state.logDomCount = domCount;
+    let nextShown = shown.slice(shown.length - overlap).concat(added);
+    if (nextShown.length > 600) nextShown = nextShown.slice(-600);
+    state.logShown = nextShown;
+  } else {
+    return;
+  }
+  if (nearBottom) log.scrollTop = log.scrollHeight;
 }
 
 function renderJob(job){
@@ -347,50 +426,47 @@ function renderJob(job){
     state.lastJobStatus = "";
     state.lastOutsKey = "";
     state.logClearOffset = 0;
+    state.logShown = [];
+    state.logDomCount = 0;
+    state.lastFillPct = "";
     if (job.status === "starting" || job.status === "running") switchOutTab("log");
   }
   const wasRunning = state.running;
   state.running = job.status === "starting" || job.status === "running";
   updateButtons();
-  $("#phase").parentElement.classList.toggle("running", state.running);
-  $("#phase").innerHTML = (state.running ? '<span class="spin"></span>' : "") + escapeHtml(job.phase || "");
-  $("#elapsed").textContent = fmtTime(job.elapsed || 0);
+  const headEl = $("#phase").parentElement;
+  if (headEl.classList.contains("running") !== state.running) headEl.classList.toggle("running", state.running);
+  setElText($("#phaseText"), job.phase || "");
+  setElText($("#elapsed"), fmtTime(job.elapsed || 0));
   const pct = Math.max(0, Math.min(100, job.percent || 0));
-  $("#fill").style.width = pct + "%";
-  $("#bar").classList.toggle("indet", state.running && !job.units_total);
+  const pctKey = pct.toFixed(1);
+  if (state.lastFillPct !== pctKey) {
+    state.lastFillPct = pctKey;
+    $("#fill").style.width = pct + "%";
+  }
+  const indet = state.running && !job.units_total;
+  const barEl = $("#bar");
+  if (barEl.classList.contains("indet") !== indet) barEl.classList.toggle("indet", indet);
   const segTag = job.seg_total > 1
     ? `每段 ${job.frames} 帧 · 共 ${job.seg_total} 段` + (job.chain_continue ? " · 段间续写" : " · 每段独立") + (job.merge === false ? " · 仅分段输出" : " · 自动拼接") + " · "
     : `${job.frames} 帧 ≈ ${(job.frames/24).toFixed(1)} 秒`;
   if (job.units_total) {
-    $("#progressInfo").textContent = `${segTag} · ${job.windows} 个窗口 × ${job.steps} 步 · ${job.units_done}/${job.units_total} 单元 · ${pct.toFixed(0)}%`;
+    setElText($("#progressInfo"), `${segTag} · ${job.windows} 个窗口 × ${job.steps} 步 · ${job.units_done}/${job.units_total} 单元 · ${pct.toFixed(0)}%`);
   } else {
-    $("#progressInfo").textContent = segTag + (state.running ? " · 加载模型中…" : "");
+    setElText($("#progressInfo"), segTag + (state.running ? " · 加载模型中…" : ""));
   }
   const modeNames = { ref:"Ref2VA 人物参考 · Pika 6步", i2v:"FL2VA 首帧图生视频 · Turbo 8步", t2v:"FL2VA 文生视频 · Turbo 8步" };
   const reqMode = (job.req && job.req.mode) || "";
-  $("#jobModel").textContent = (modeNames[reqMode] || "") + (job.seg_total > 1 ? " · 逐段续写" : "") + ((job.req && job.req.extend_source) ? " · 接续已有成片" : "");
+  setElText($("#jobModel"), (modeNames[reqMode] || "") + (job.seg_total > 1 ? " · 逐段续写" : "") + ((job.req && job.req.extend_source) ? " · 接续已有成片" : ""));
   const err = $("#errBox");
-  if (job.status === "error" && job.error) { err.style.display = "block"; err.textContent = "错误：" + job.error; }
-  else err.style.display = "none";
-  const log = $("#log");
-  const allLines = job.log || [];
-  const offset = Math.min(allLines.length, state.logClearOffset || 0);
-  const lines = allLines.slice(offset);
-  const nearBottom = (log.scrollHeight - log.scrollTop - log.clientHeight) < 42;
-  if (lines.length) {
-    const html = lines.map(l => {
-      const bad = /error|failed|out of memory/i.test(l) || l.startsWith("[已停止]");
-      return `<span class="${bad ? "bad" : (l.startsWith("window_step") ? "hi" : "")}">${escapeHtml(l)}</span>`;
-    }).join("\n");
-    if (log.dataset.lastLen !== String(allLines.length) || log.dataset.lastOff !== String(offset)) {
-      log.innerHTML = html;
-      log.dataset.lastLen = String(allLines.length);
-      log.dataset.lastOff = String(offset);
-      if (nearBottom) log.scrollTop = log.scrollHeight;
-    }
-  } else if (offset > 0) {
-    log.textContent = "日志已清空";
+  if (job.status === "error" && job.error) {
+    const errText = "错误：" + job.error;
+    if (err.textContent !== errText) err.textContent = errText;
+    if (err.style.display !== "block") err.style.display = "block";
+  } else if (err.style.display !== "none") {
+    err.style.display = "none";
   }
+  renderJobLog(job);
   const outsNow = job.outputs || [];
   const outsKey = outsNow.map(o => o.url).join("|");
   if (outsNow.length && outsKey !== state.lastOutsKey && job.status !== "done" && job.status !== "cancelled" && job.status !== "error") {
@@ -448,7 +524,7 @@ async function pollJob(){
     } else if (wasRunning) {
       // 后端服务被重启后内存中的当前任务丢失，及时解除假“运行中”画面并刷新历史，避免误以为仍在执行
       $("#phase").parentElement.classList.remove("running");
-      $("#phase").textContent = "服务已重启，原任务已中断（可在下方「历史作品」点击「▶ 继续生成」）";
+      setElText($("#phaseText"), "服务已重启，原任务已中断（可在下方「历史作品」点击「▶ 继续生成」）");
       $("#bar").classList.remove("indet");
       loadHistory();
       if (typeof uiToast === "function") uiToast("检测到后端服务已重启，原任务已中断；已完成的分段已保存在历史作品中，可点「继续生成」", "warn");

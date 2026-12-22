@@ -224,14 +224,13 @@ body.pose-hidden #poseGrid .pose-main,body.pose-hidden #poseGrid .pose-angle-btn
 
 .progress-card .head{display:flex;justify-content:space-between;align-items:center;margin-bottom:9px}
 .phase{font-size:13px;color:var(--text)}
-.phase .spin{display:inline-block;width:11px;height:11px;border:2px solid rgba(255,255,255,.25);border-top-color:var(--accent);border-radius:50%;margin-right:7px;animation:sp 1s linear infinite;vertical-align:-1px;display:none}
+/* 运行中状态点：静态高亮，避免无限动画让浏览器在生成期间持续合成帧 */
+.phase .spin{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:7px;background:var(--accent);box-shadow:0 0 8px rgba(91,140,255,.7);vertical-align:0;display:none}
 .running .spin{display:inline-block}
 .elapsed{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
 .bar{height:9px;background:#0d1119;border-radius:999px;overflow:hidden;border:1px solid var(--line);position:relative}
-.bar .fill{height:100%;width:0%;background:linear-gradient(90deg,var(--accent),var(--accent2));border-radius:999px;transition:width .5s ease}
-.bar.indet .fill{width:35%;animation:indet 1.5s ease-in-out infinite}
-@keyframes indet{0%{margin-left:-35%}100%{margin-left:100%}}
-@keyframes sp{to{transform:rotate(360deg)}}
+.bar .fill{height:100%;width:0%;background:linear-gradient(90deg,var(--accent),var(--accent2));border-radius:999px}
+.bar.indet .fill{width:35%;opacity:.7}
 .sub-line{margin-top:8px;font-size:12px;color:var(--muted);display:flex;justify-content:space-between;gap:10px}
 .err-box{margin-top:10px;padding:9px 11px;border-radius:9px;background:rgba(255,92,122,.12);border:1px solid rgba(255,92,122,.35);color:#ffb3c1;font-size:12px;display:none;word-break:break-all}
 
