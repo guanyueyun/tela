@@ -23,6 +23,68 @@ async function renameItem(kind, key, currentTitle){
   }
 }
 
+/* ---------- 历史作品：收藏与删除 ---------- */
+async function toggleHistoryFavorite(kind, key, btn){
+  if (!key || (btn && btn.dataset.busy === "1")) return;
+  if (btn) { btn.dataset.busy = "1"; btn.disabled = true; }
+  try {
+    const res = await fetch("/api/history/favorite", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind, key })
+    });
+    const data = await res.json();
+    if (data.error) { uiToast(data.error, "error"); return; }
+    uiToast(data.favorite ? "已加入收藏" : "已取消收藏", "ok");
+    await loadHistory();
+  } catch(e) {
+    uiToast("收藏操作失败：" + e, "error");
+  } finally {
+    if (btn) { delete btn.dataset.busy; btn.disabled = false; }
+  }
+}
+
+async function deleteHistoryItem(kind, key, title, btn){
+  if (!key || (btn && btn.dataset.busy === "1")) return;
+  const isChain = kind === "chain";
+  const label = title || key;
+  const ok = await uiConfirm({
+    title: isChain ? "删除多段续写记录" : "删除历史作品",
+    desc: isChain
+      ? `确定永久删除多段任务「${label}」吗？\n将删除该任务的所有分段视频、拼接成片、任务记录与提示词记录。`
+      : `确定永久删除视频「${label}」吗？\n将删除磁盘上的视频文件、任务记录与提示词记录。`,
+    note: "此操作不可恢复；若作品已收藏，也会同时从收藏列表移除。",
+    danger: true,
+    icon: "🗑",
+    okText: "确认删除",
+  });
+  if (!ok) return;
+  if (btn) { btn.dataset.busy = "1"; btn.disabled = true; }
+  try {
+    const res = await fetch("/api/history/delete", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind, key })
+    });
+    const data = await res.json();
+    if (data.error) { uiToast(data.error, "error"); return; }
+    const deletedNames = Array.isArray(data.deleted) ? data.deleted : [];
+    if (playerState.current && deletedNames.includes(playerState.current.name)) clearPreview();
+    const deletedPaths = Array.isArray(data.deleted_paths) ? data.deleted_paths : [];
+    if (state.extendSource && deletedPaths.includes(state.extendSource)) {
+      state.extendSource = "";
+      const sel = $("#extendSource");
+      if (sel) sel.value = "";
+      if (typeof updateExtSrcHint === "function") updateExtSrcHint();
+      if (typeof updateChainUI === "function") updateChainUI();
+    }
+    uiToast("已删除", "ok");
+    await loadHistory();
+  } catch(e) {
+    uiToast("删除失败：" + e, "error");
+  } finally {
+    if (btn) { delete btn.dataset.busy; btn.disabled = false; }
+  }
+}
+
 /* ---------- 后续拼接分段任务 ---------- */
 async function mergeChain(id, btn){
   if (state.running) { uiToast("当前有生成任务在运行，请等待完成后再拼接", "warn"); return; }
@@ -70,8 +132,9 @@ function fmtMtime(tsSec){
 function renderHistory(){
   const box = $("#hist");
   const tab = state.histTab || "all";
+  const favOnly = tab === "fav";
   const entries = [];
-  if (tab !== "chain") (state.historyData.history || []).forEach(h => entries.push({ type:"single", ts: h.ts || 0, h }));
+  if (tab !== "chain") (state.historyData.history || []).forEach(h => { if (!favOnly || h.favorite) entries.push({ type:"single", ts: h.ts || 0, h }); });
   const chains = (state.historyData.chains || []).slice();
   // 兼容：正在运行（或刚停止且旧服务尚未重启）的多段任务，实时把已完成分段合成展示到历史作品中
   const lj = state.lastJobSnapshot;
@@ -100,7 +163,13 @@ function renderHistory(){
       });
     }
   }
-  if (tab !== "single") chains.forEach(c => entries.push({ type:"chain", ts: c.ts || 0, c }));
+  if (tab !== "single") chains.forEach(c => { if (!favOnly || c.favorite) entries.push({ type:"chain", ts: c.ts || 0, c }); });
+  const favTab = document.querySelector('#histTabs .chip[data-tab="fav"]');
+  if (favTab) {
+    const favCnt = (state.historyData.history || []).filter(h => h.favorite).length
+      + (state.historyData.chains || []).filter(c => c.favorite).length;
+    favTab.textContent = favCnt ? `★ 收藏 (${favCnt})` : "★ 收藏";
+  }
   const q = (state.histQuery || "").trim().toLowerCase();
   const filtered = q ? entries.filter(e => {
     if (e.type === "single") {
@@ -110,22 +179,29 @@ function renderHistory(){
   }) : entries;
   filtered.sort((a, b) => (b.ts || 0) - (a.ts || 0));
   if (!filtered.length) {
-    box.innerHTML = `<div class="hintline">${q ? `未找到包含「${escapeHtml(state.histQuery)}」的作品` : (tab === "chain" ? "暂无逐段续写记录，选择 2 段及以上生成后会归类到这里" : "暂无生成记录")}</div>`;
+    const emptyTxt = q
+      ? `未找到包含「${escapeHtml(state.histQuery)}」的作品`
+      : (favOnly ? "暂无收藏作品，可在历史作品卡片上点击「☆ 收藏」添加"
+        : (tab === "chain" ? "暂无逐段续写记录，选择 2 段及以上生成后会归类到这里" : "暂无生成记录"));
+    box.innerHTML = `<div class="hintline">${emptyTxt}</div>`;
     return;
   }
   box.innerHTML = filtered.map(e => {
     if (e.type === "single") {
       const h = e.h;
       const nm = h.title || h.name;
+      const fav = !!h.favorite;
       const sub = `${h.mtime} · ${h.size_mb} MB` + (h.title ? ` · ${escapeHtml(h.name)}` : "");
       return `<div class="hist-item" data-url="${escapeHtml(h.url)}" data-name="${escapeHtml(h.name)}" data-title="${escapeHtml(h.title || "")}">
         <div class="ic">▶</div><div style="min-width:0;flex:1"><div class="nm" title="${escapeHtml(nm)}">${escapeHtml(nm)}</div>
         <div class="sub">${sub}</div></div>
         <div class="hist-btns">
+          <button class="hist-rename hist-fav ${fav ? "on" : ""}" data-fav-kind="single" data-fav-key="${escapeHtml(h.name)}" title="${fav ? "取消收藏" : "收藏此作品"}">${fav ? "★ 已收藏" : "☆ 收藏"}</button>
           <button class="hist-rename hist-regen" data-regen-kind="single" data-regen-key="${escapeHtml(h.name)}" data-title="${escapeHtml(h.title || "")}" title="直接用此记录的提示词和参数再生成一份（随机新种子）">再生成一份</button>
           <button class="hist-rename hist-import" data-import-kind="single" data-import-key="${escapeHtml(h.name)}" data-title="${escapeHtml(h.title || "")}" title="导入此记录的提示词到左侧提示词编辑区">导入提示词</button>
           <button class="hist-rename hist-prompt" data-kind="single" data-key="${escapeHtml(h.name)}" data-title="${escapeHtml(h.title || "")}" title="查看、编辑、保存到提示词库或导出提示词">编辑提示词</button>
           <button class="hist-rename hist-ren" data-kind="single" data-key="${escapeHtml(h.name)}" data-title="${escapeHtml(h.title || "")}">重命名</button>
+          <button class="hist-rename hist-del" data-del-kind="single" data-del-key="${escapeHtml(h.name)}" data-title="${escapeHtml(h.title || "")}" title="永久删除该视频及提示词记录">删除</button>
         </div></div>`;
     }
     const c = e.c;
@@ -167,7 +243,7 @@ function renderHistory(){
         <div class="path-line"><span>成片路径：</span><code>${finalPath}</code></div>
         <div class="path-line"><span>分段目录：</span><code>${escapeHtml(c.dir || "")}</code></div>
       </div>
-      <div class="ch-segs">${resumeBtn}${finalBtn}${c.merged && st !== "running" && st !== "queued" && doneN >= 2 ? `<button class="seg-play merge-now" data-id="${escapeHtml(c.id)}">重新拼接</button>` : ""}${segBtns}<button class="seg-play open-dir" data-dir="${escapeHtml(c.dir || "")}">打开分段目录</button><span class="hist-btns"><button class="hist-rename hist-regen" data-regen-kind="chain" data-regen-key="${escapeHtml(c.id)}" data-title="${escapeHtml(c.title || "")}" title="直接用此记录的提示词和参数再生成一份全新的多段视频">再生成一份</button><button class="hist-rename hist-import" data-import-kind="chain" data-import-key="${escapeHtml(c.id)}" data-title="${escapeHtml(c.title || "")}" title="导入此记录的全部提示词到左侧提示词编辑区">导入提示词</button><button class="hist-rename hist-prompt" data-kind="chain" data-key="${escapeHtml(c.id)}" data-title="${escapeHtml(c.title || "")}" title="查看、编辑、增减分段、保存到提示词库或导出">编辑提示词</button><button class="hist-rename hist-ren rename-chain" data-kind="chain" data-key="${escapeHtml(c.id)}" data-title="${escapeHtml(c.title || "")}">重命名</button></span></div>
+      <div class="ch-segs">${resumeBtn}${finalBtn}${c.merged && st !== "running" && st !== "queued" && doneN >= 2 ? `<button class="seg-play merge-now" data-id="${escapeHtml(c.id)}">重新拼接</button>` : ""}${segBtns}<button class="seg-play open-dir" data-dir="${escapeHtml(c.dir || "")}">打开分段目录</button><span class="hist-btns"><button class="hist-rename hist-fav ${c.favorite ? "on" : ""}" data-fav-kind="chain" data-fav-key="${escapeHtml(c.id)}" title="${c.favorite ? "取消收藏" : "收藏此任务"}">${c.favorite ? "★ 已收藏" : "☆ 收藏"}</button><button class="hist-rename hist-regen" data-regen-kind="chain" data-regen-key="${escapeHtml(c.id)}" data-title="${escapeHtml(c.title || "")}" title="直接用此记录的提示词和参数再生成一份全新的多段视频">再生成一份</button><button class="hist-rename hist-import" data-import-kind="chain" data-import-key="${escapeHtml(c.id)}" data-title="${escapeHtml(c.title || "")}" title="导入此记录的全部提示词到左侧提示词编辑区">导入提示词</button><button class="hist-rename hist-prompt" data-kind="chain" data-key="${escapeHtml(c.id)}" data-title="${escapeHtml(c.title || "")}" title="查看、编辑、增减分段、保存到提示词库或导出">编辑提示词</button><button class="hist-rename hist-ren rename-chain" data-kind="chain" data-key="${escapeHtml(c.id)}" data-title="${escapeHtml(c.title || "")}">重命名</button><button class="hist-rename hist-del" data-del-kind="chain" data-del-key="${escapeHtml(c.id)}" data-title="${escapeHtml(c.title || "")}" title="永久删除该任务的全部分段、成片与提示词记录">删除</button></span></div>
     </div>`;
   }).join("");
   box.querySelectorAll(".hist-item").forEach(el => el.onclick = (e) => {
@@ -191,6 +267,14 @@ function renderHistory(){
   box.querySelectorAll(".hist-ren").forEach(btn => btn.onclick = async (e) => {
     e.stopPropagation();
     await renameItem(btn.dataset.kind, btn.dataset.key, btn.dataset.title);
+  });
+  box.querySelectorAll(".hist-fav").forEach(btn => btn.onclick = async (e) => {
+    e.stopPropagation();
+    await toggleHistoryFavorite(btn.dataset.favKind, btn.dataset.favKey, btn);
+  });
+  box.querySelectorAll(".hist-del").forEach(btn => btn.onclick = async (e) => {
+    e.stopPropagation();
+    await deleteHistoryItem(btn.dataset.delKind, btn.dataset.delKey, btn.dataset.title || "", btn);
   });
   box.querySelectorAll(".seg-play").forEach(btn => btn.onclick = () => {
     if (btn.classList.contains("open-dir")) return;

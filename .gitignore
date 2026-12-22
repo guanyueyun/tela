@@ -14,6 +14,7 @@
 /ui/voice_library.json
 /ui/ai_config.json
 /ui/ai_global_history.json
+/ui/history_favorites.json
 /ui/jobs/
 /ui/prompts.json
 /ui/trash.json

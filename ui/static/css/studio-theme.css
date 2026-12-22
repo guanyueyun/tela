@@ -499,6 +499,12 @@ body.job-running .photo-lib .photo-item .pacts{backdrop-filter:none}
   .modal-mask.modal-fullscreen > .modal > .modal-body{padding:12px}
 }
 
+/* 历史作品：收藏与删除按钮 */
+.hist-btns .hist-fav.on{color:#ffc44d;border-color:rgba(255,196,77,.55);background:rgba(255,196,77,.12)}
+.hist-btns .hist-fav.on:hover{color:#fff;background:rgba(255,196,77,.25);border-color:#ffc44d}
+.hist-btns .hist-del{color:#ff9db0}
+.hist-btns .hist-del:hover{color:#fff;background:rgba(255,92,122,.22);border-color:rgba(255,92,122,.55)}
+
 /* 姿态库弹窗：搜索与筛选工具栏吸顶 */
 #poseModal .modal-body{padding:0;overflow:auto}
 #poseModal .modal-body > .mgr-toolbar{

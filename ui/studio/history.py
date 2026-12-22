@@ -3,16 +3,80 @@
 import json
 import os
 import re
+import threading
 import time
 import urllib.parse
 from pathlib import Path
 
 from . import state
-from .config import JOB_DIR, OUT_DIR, SEG_DIR
+from .config import JOB_DIR, OUT_DIR, SEG_DIR, UI_DIR
 from .utils import as_text, atomic_write_text
 from .titles import load_titles
 from .media import video_frame_count
 from .voice_refs import snapshot_audio_refs
+
+
+FAVORITES_FILE = UI_DIR / "history_favorites.json"
+FAVORITES_LOCK = threading.Lock()
+
+
+def _normalize_favorites(data):
+    out = {"single": [], "chain": []}
+    if not isinstance(data, dict):
+        return out
+    for kind in ("single", "chain"):
+        raw = data.get(kind) if isinstance(data.get(kind), list) else []
+        seen = set()
+        for v in raw:
+            n = os.path.basename(as_text(v).strip())
+            if n and n not in (".", "..") and n not in seen:
+                seen.add(n)
+                out[kind].append(n)
+    return out
+
+
+def _load_favorites_unlocked():
+    try:
+        data = json.loads(FAVORITES_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        data = {}
+    return _normalize_favorites(data)
+
+
+def _save_favorites_unlocked(fav):
+    try:
+        atomic_write_text(FAVORITES_FILE, json.dumps(fav, ensure_ascii=False, indent=2))
+    except Exception:
+        pass
+
+
+def load_favorites():
+    with FAVORITES_LOCK:
+        return _load_favorites_unlocked()
+
+
+def set_favorite(kind, key, favorite=None):
+    kind = "chain" if as_text(kind).strip() == "chain" else "single"
+    name = os.path.basename(as_text(key).strip())
+    if not name or name in (".", ".."):
+        raise ValueError("缺少历史记录标识")
+    with FAVORITES_LOCK:
+        fav = _load_favorites_unlocked()
+        arr = fav[kind]
+        state_on = (name not in arr) if favorite is None else bool(favorite)
+        if state_on and name not in arr:
+            arr.append(name)
+        elif not state_on and name in arr:
+            arr.remove(name)
+        _save_favorites_unlocked(fav)
+        return state_on, fav
+
+
+def remove_favorite(kind, key):
+    try:
+        set_favorite(kind, key, False)
+    except Exception:
+        pass
 
 
 def seg_url(job_id, fname):
@@ -138,6 +202,7 @@ def list_history():
         if d is not None:
             chain_finals.add(f"render_{d.name}.mp4")
     titles = load_titles()
+    fav_single = set(load_favorites()["single"])
     files = []
     for p in OUT_DIR.glob("*.mp4"):
         if p.name in chain_finals:
@@ -149,7 +214,10 @@ def list_history():
         files.append((st.st_mtime, p, st))
     files.sort(key=lambda x: x[0], reverse=True)
     items = []
-    for _, p, st in files[:60]:
+    for _, p, st in files:
+        is_fav = p.name in fav_single
+        if len(items) >= 60 and not is_fav:
+            continue
         items.append({
             "name": p.name,
             "title": titles.get(p.name, ""),
@@ -158,6 +226,7 @@ def list_history():
             "mtime": time.strftime("%Y-%m-%d %H:%M", time.localtime(st.st_mtime)),
             "ts": st.st_mtime,
             "kind": "single",
+            "favorite": is_fav,
         })
     return items
 
@@ -167,6 +236,7 @@ def list_chains():
         active_id = state.CURRENT.id if (state.CURRENT and state.CURRENT.status in ("starting", "running")) else ""
         queued_ids = {q.id for q in state.QUEUE}
     titles = load_titles()
+    fav_chain = set(load_favorites()["chain"])
     items = []
     for m in _read_manifests():
         d = m["_dir"]
@@ -255,6 +325,7 @@ def list_chains():
             "source": str(m.get("source") or ""),
             "dir": str(d),
             "segments": segs,
+            "favorite": d.name in fav_chain,
         })
     items.sort(key=lambda x: x["ts"], reverse=True)
     return items
