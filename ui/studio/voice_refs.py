@@ -16,6 +16,7 @@ from . import state
 from .config import FFMPEG, FFPROBE, NO_WINDOW, OUT_DIR, UI_DIR, VOICE_DIR
 from .titles import load_titles
 from .utils import as_text, atomic_write_text, build_env, is_within_dir
+from .voice_sep import normalize_clean_mode, process_audio
 
 
 ALLOWED_VOICE_EXTS = {".wav", ".mp3", ".m4a", ".aac", ".flac", ".ogg"}
@@ -163,8 +164,9 @@ def _probe_audio_info(path):
         return 0.0, None
 
 
-def _extract_voice_to_library(src_path, fallback_title, title="", start=None, end=None):
+def _extract_voice_to_library(src_path, fallback_title, title="", start=None, end=None, clean=None):
     """用 ffmpeg 提取媒体音轨并保存为音色库 WAV（单声道 44.1kHz）。"""
+    clean_mode = normalize_clean_mode(clean)
     start_s = _parse_extract_time(start, "开始时间")
     end_s = _parse_extract_time(end, "结束时间")
     if start_s is not None and end_s is not None and end_s <= start_s:
@@ -191,31 +193,17 @@ def _extract_voice_to_library(src_path, fallback_title, title="", start=None, en
         raise ValueError("提取时长不能超过 9 分钟，请缩短开始/结束时间")
     name = time.strftime("%Y%m%d_%H%M%S") + "_" + uuid.uuid4().hex[:6] + ".wav"
     target = VOICE_DIR / name
-    cmd = [ff, "-y", "-hide_banner", "-loglevel", "error", "-i", str(src_path)]
-    if start_s is not None or end_s is not None:
-        trim = []
-        if start_s is not None:
-            trim.append(f"start={start_s:.3f}")
-        if end_s is not None:
-            trim.append(f"end={end_s:.3f}")
-        cmd += ["-af", "atrim=" + ":".join(trim) + ",asetpts=PTS-STARTPTS"]
-    cmd += ["-map", "0:a:0", "-vn", "-ac", "1", "-ar", "44100", "-c:a", "pcm_s16le", "-f", "wav", str(target)]
     try:
-        try:
-            p = subprocess.run(cmd, capture_output=True, timeout=300, env=build_env(), creationflags=NO_WINDOW)
-        except subprocess.TimeoutExpired:
-            raise ValueError("提取超时，请缩短媒体时长或时间范围")
-        if p.returncode != 0 or not target.is_file() or target.stat().st_size <= 44:
-            msg = (p.stderr or b"").decode("utf-8", errors="replace").strip()
-            low = msg.lower()
-            if "matches no streams" in low or "does not contain any stream" in low:
-                raise ValueError("该文件没有音频轨道，无法提取音色")
-            last = msg.splitlines()[-1] if msg else f"ffmpeg 退出码 {p.returncode}"
-            raise ValueError("音频提取失败：" + last)
+        actual_mode, warning = process_audio(ff, src_path, target, start_s, end_s, clean_mode)
+        if not target.is_file() or target.stat().st_size <= 44:
+            raise ValueError("音频提取失败：未生成有效音频文件")
         if target.stat().st_size > MAX_VOICE_REF_BYTES:
             raise ValueError("提取出的音频超过 50 MB，请截取更短的时间段")
         final_title = _clean_title(title, _clean_title(fallback_title, Path(src_path).stem))
         item = voice_ref_item(target, final_title)
+        item["clean_mode"] = actual_mode
+        if warning:
+            item["warning"] = warning
         with VOICE_META_LOCK:
             meta = load_voice_meta()
             meta["voices"][name] = {"title": final_title}
@@ -229,7 +217,7 @@ def _extract_voice_to_library(src_path, fallback_title, title="", start=None, en
         raise
 
 
-def extract_voice_from_upload(raw_name, body, title="", start=None, end=None):
+def extract_voice_from_upload(raw_name, body, title="", start=None, end=None, clean=None):
     """从上传的本地视频/音频文件中提取音色。"""
     original_name = os.path.basename(as_text(raw_name).strip())[:120] or "media.mp4"
     ext = Path(original_name).suffix.lower()
@@ -243,7 +231,7 @@ def extract_voice_from_upload(raw_name, body, title="", start=None, end=None):
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(body)
-        return _extract_voice_to_library(Path(tmp), Path(original_name).stem, title, start, end)
+        return _extract_voice_to_library(Path(tmp), Path(original_name).stem, title, start, end, clean)
     finally:
         try:
             os.unlink(tmp)
@@ -276,7 +264,7 @@ def list_extract_sources():
     return out
 
 
-def extract_voice_from_source(raw_source, title="", start=None, end=None):
+def extract_voice_from_source(raw_source, title="", start=None, end=None, clean=None):
     """从输出目录的历史作品视频中提取音色。"""
     name = os.path.basename(as_text(raw_source).strip())
     if not name or name in (".", ".."):
@@ -285,7 +273,7 @@ def extract_voice_from_source(raw_source, title="", start=None, end=None):
     if not (is_within_dir(target, OUT_DIR) and target.is_file()):
         raise ValueError("找不到该历史作品视频文件")
     fallback = load_titles().get(name, "") or Path(name).stem
-    return _extract_voice_to_library(target, fallback, title, start, end)
+    return _extract_voice_to_library(target, fallback, title, start, end, clean)
 
 
 def find_voices_in_use(raw_names):

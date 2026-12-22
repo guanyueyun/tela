@@ -899,7 +899,7 @@
   <div class="modal" style="width:min(680px,96vw)">
     <div class="modal-head"><h4>提取音色</h4><button class="link-btn" id="btnVoiceExtractClose">关闭</button></div>
     <div class="modal-body">
-      <div class="hintline" style="margin-bottom:10px">从视频或音频中提取音轨保存到音色库：支持 MP4 / MOV / MKV / WEBM / AVI 等视频与 WAV / MP3 / M4A / AAC / FLAC / OGG 音频，可截取其中一段清晰人声，输出为单声道 44.1kHz WAV。</div>
+      <div class="hintline" style="margin-bottom:10px">从视频或音频中提取音轨保存到音色库：支持 MP4 / MOV / MKV / WEBM / AVI 等视频与 WAV / MP3 / M4A / AAC / FLAC / OGG 音频，可截取其中一段清晰人声并做降噪或人声分离，输出为单声道 44.1kHz WAV。</div>
       <div class="chips" id="voiceExtractModeChips" style="margin-bottom:10px">
         <button type="button" class="chip on" data-ve-mode="local">本地文件</button>
         <button type="button" class="chip" data-ve-mode="history">历史作品</button>
@@ -915,6 +915,13 @@
         <div class="label"><span>选择历史作品视频</span><span class="hintline" id="voiceExtractSourceHint"></span></div>
         <select id="voiceExtractSource"><option value="">加载中…</option></select>
       </div>
+      <div class="label" style="margin-top:12px"><span>人声处理</span><span class="hintline" id="voiceExtractCleanHint">轻度降噪：去除环境底噪；深度人声分离：Demucs 提取纯人声</span></div>
+      <div class="chips" id="voiceExtractCleanChips" style="margin-bottom:10px">
+        <button type="button" class="chip" data-ve-clean="off">关闭</button>
+        <button type="button" class="chip on" data-ve-clean="light">轻度降噪（推荐）</button>
+        <button type="button" class="chip" data-ve-clean="deep" id="chipVeCleanDeep">深度人声分离</button>
+        <button type="button" class="chip" id="btnVoiceSepInstall" hidden>安装深度分离组件</button>
+      </div>
       <div class="voice-extract-grid">
         <div>
           <div class="label"><span>音色名称</span><span class="hintline">可选</span></div>
@@ -929,7 +936,7 @@
           <input type="number" id="voiceExtractEnd" min="0" step="0.1" placeholder="如 15">
         </div>
       </div>
-      <div class="hintline">起止时间留空 = 提取整段音频（最长 9 分钟）；建议截取 5–30 秒清晰人声，音色参考效果更好。</div>
+      <div class="hintline">起止时间留空 = 提取整段音频（最长 9 分钟）；建议截取 5–30 秒清晰人声，音色参考效果更好。深度人声分离首次使用需下载约 80MB 模型。</div>
       <div class="voice-extract-foot">
         <span class="hintline" id="voiceExtractStatus"></span>
         <div class="voice-extract-acts">

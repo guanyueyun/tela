@@ -32,6 +32,9 @@
 .voice-extract-drop b{font-size:12.5px;font-weight:600;color:#e6eefc;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .voice-extract-drop.has-file b{color:#8fe3ff}
 .voice-extract-grid{display:grid;grid-template-columns:1.2fr 1fr 1fr;gap:10px;margin:12px 0 8px}
+#voiceExtractCleanChips{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+#voiceExtractCleanChips .chip:disabled{opacity:.45;cursor:not-allowed}
+#btnVoiceSepInstall{border-style:dashed;color:#ffd58a}
 .voice-extract-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:14px;padding-top:12px;border-top:1px solid var(--line);flex-wrap:wrap}
 .voice-extract-foot .hintline{flex:1;min-width:180px}
 .voice-extract-acts{display:flex;align-items:center;gap:8px;margin-left:auto}

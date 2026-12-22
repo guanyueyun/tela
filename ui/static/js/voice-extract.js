@@ -6,10 +6,111 @@ let _veFile = null;
 let _veBusy = false;
 let _veSourcesLoaded = false;
 let _veSourcesLoading = false;
+let _veClean = "light";
+let _veSepStatus = { deep_available: false, deep_installing: false };
+let _veSepLoading = false;
+let _veInstalling = false;
 
 function _veStatus(text){
   const el = $("#voiceExtractStatus");
   if (el) el.textContent = text || "";
+}
+
+function _veCleanLabel(mode){
+  if (mode === "deep") return "深度人声分离";
+  if (mode === "light") return "轻度降噪";
+  return "未降噪";
+}
+
+function _veSetClean(mode, force){
+  const target = (mode === "deep" || mode === "light") ? mode : "off";
+  if (target === "deep" && !_veSepStatus.deep_available && !force) {
+    uiToast("深度人声分离组件尚未安装，请先点击「安装深度分离组件」", "warn");
+    return;
+  }
+  _veClean = target;
+  document.querySelectorAll("#voiceExtractCleanChips [data-ve-clean]").forEach(btn => {
+    btn.classList.toggle("on", btn.dataset.veClean === _veClean);
+    if (btn.dataset.veClean === "deep") btn.disabled = !_veSepStatus.deep_available;
+  });
+}
+
+function _veRenderSepStatus(){
+  const deepBtn = $("#chipVeCleanDeep");
+  const installBtn = $("#btnVoiceSepInstall");
+  const hint = $("#voiceExtractCleanHint");
+  const available = !!(_veSepStatus && _veSepStatus.deep_available);
+  const remoteBusy = !!(_veSepStatus && _veSepStatus.deep_installing);
+  if (deepBtn) {
+    deepBtn.disabled = !available;
+    deepBtn.title = available ? "" : "深度人声分离组件未安装";
+  }
+  if (installBtn) {
+    installBtn.hidden = available;
+    installBtn.disabled = _veInstalling || remoteBusy;
+    installBtn.textContent = (_veInstalling || remoteBusy) ? "正在安装…" : "安装深度分离组件";
+  }
+  if (hint) {
+    hint.textContent = available
+      ? "轻度降噪：去除环境底噪；深度人声分离：Demucs 提取纯人声"
+      : "轻度降噪无需安装；深度人声分离需先安装组件（约 1GB，存放 D 盘缓存）";
+  }
+  if (!available && _veClean === "deep") _veSetClean("light", true);
+}
+
+async function loadVoiceSepStatus(){
+  if (_veSepLoading) return;
+  _veSepLoading = true;
+  try {
+    const res = await fetch("/api/voices/sep/status");
+    let data = {};
+    try { data = await res.json(); } catch(err) {}
+    if (!res.ok || data.error) throw new Error(data.error || `HTTP ${res.status}`);
+    _veSepStatus = {
+      deep_available: !!data.deep_available,
+      deep_installing: !!data.deep_installing,
+    };
+  } catch(e) {
+    _veSepStatus = { deep_available: false, deep_installing: false };
+  } finally {
+    _veSepLoading = false;
+    _veRenderSepStatus();
+  }
+}
+
+async function installVoiceSep(){
+  if (_veInstalling) return;
+  _veInstalling = true;
+  const closeBtn = $("#btnVoiceExtractClose"), cancelBtn = $("#btnVoiceExtractCancel");
+  if (closeBtn) closeBtn.disabled = true;
+  if (cancelBtn) cancelBtn.disabled = true;
+  _veRenderSepStatus();
+  _veStatus("正在安装深度人声分离组件（约 1GB，需下载 PyTorch 模型，请耐心等待）…");
+  try {
+    const res = await fetch("/api/voices/sep/install", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    let data = {};
+    try { data = await res.json(); } catch(err) {}
+    if (!res.ok || data.error) throw new Error(data.error || `安装失败（HTTP ${res.status}）`);
+    _veSepStatus = {
+      deep_available: !!data.deep_available,
+      deep_installing: !!data.deep_installing,
+    };
+    _veStatus("");
+    uiToast("深度人声分离组件安装完成，可选择「深度人声分离」", "ok");
+  } catch(err) {
+    const msg = (err && err.message) ? err.message : ("安装失败：" + err);
+    _veStatus(msg);
+    uiToast(msg, "error");
+  } finally {
+    _veInstalling = false;
+    if (closeBtn) closeBtn.disabled = false;
+    if (cancelBtn) cancelBtn.disabled = false;
+    _veRenderSepStatus();
+  }
 }
 
 function switchVeMode(mode){
@@ -40,13 +141,16 @@ function openVoiceExtractModal(){
   if (startEl) startEl.value = "";
   const endEl = $("#voiceExtractEnd");
   if (endEl) endEl.value = "";
+  _veSetClean("light", true);
+  _veRenderSepStatus();
   switchVeMode("local");
   modal.classList.add("open");
   loadVeSources(true);
+  loadVoiceSepStatus();
 }
 
 function closeVoiceExtractModal(){
-  if (_veBusy) return;
+  if (_veBusy || _veInstalling) return;
   const modal = $("#voiceExtractModal");
   if (modal) modal.classList.remove("open");
   _veStatus("");
@@ -137,6 +241,7 @@ async function runVoiceExtract(){
     uiToast("提取时长不能超过 9 分钟，请缩短时间范围", "warn");
     return;
   }
+  const clean = _veClean === "deep" && !_veSepStatus.deep_available ? "light" : _veClean;
   let url = "", opts = {};
   if (_veMode === "local") {
     if (!_veFile) {
@@ -148,6 +253,7 @@ async function runVoiceExtract(){
     if (title) qs.set("title", title);
     if (s.val !== "") qs.set("start", s.val);
     if (e.val !== "") qs.set("end", e.val);
+    qs.set("clean", clean);
     url = "/api/voices/extract?" + qs.toString();
     opts = { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: _veFile };
   } else {
@@ -160,15 +266,18 @@ async function runVoiceExtract(){
     opts = {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ source: src, title, start: s.val, end: e.val }),
+      body: JSON.stringify({ source: src, title, start: s.val, end: e.val, clean }),
     };
   }
   _veBusy = true;
   const runBtn = $("#btnVoiceExtractRun"), closeBtn = $("#btnVoiceExtractClose"), cancelBtn = $("#btnVoiceExtractCancel");
-  if (runBtn) { runBtn.disabled = true; runBtn.textContent = "正在提取…"; }
+  if (runBtn) { runBtn.disabled = true; runBtn.textContent = clean === "deep" ? "正在分离人声…" : "正在提取…"; }
   if (closeBtn) closeBtn.disabled = true;
   if (cancelBtn) cancelBtn.disabled = true;
-  _veStatus(_veMode === "local" ? "正在上传并提取音轨，请稍候…" : "正在从历史作品提取音轨，请稍候…");
+  const modeTip = _veMode === "local" ? "正在上传并提取音轨" : "正在从历史作品提取音轨";
+  _veStatus(clean === "deep"
+    ? `${modeTip}，正在进行深度人声分离（首次使用需下载模型，请耐心等待）…`
+    : (clean === "light" ? `${modeTip}，并进行轻度降噪，请稍候…` : `${modeTip}，请稍候…`));
   try {
     const res = await fetch(url, opts);
     let data = {};
@@ -180,7 +289,10 @@ async function runVoiceExtract(){
       return;
     }
     applyVoicePayload(data);
-    uiToast(data.voice ? `已提取音色：${data.voice.title}` : "已提取音色", "ok");
+    const voice = data.voice || {};
+    const usedLabel = voice.clean_mode ? `（${_veCleanLabel(voice.clean_mode)}）` : "";
+    uiToast(voice.title ? `已提取音色：${voice.title}${usedLabel}` : "已提取音色", "ok");
+    if (voice.warning) uiToast(voice.warning, "warn");
     _veBusy = false;
     closeVoiceExtractModal();
   } catch(err) {
@@ -206,6 +318,12 @@ function initVoiceExtract(){
   document.querySelectorAll("#voiceExtractModeChips [data-ve-mode]").forEach(btn => {
     btn.onclick = () => switchVeMode(btn.dataset.veMode);
   });
+  document.querySelectorAll("#voiceExtractCleanChips [data-ve-clean]").forEach(btn => {
+    btn.onclick = () => _veSetClean(btn.dataset.veClean);
+  });
+  const installBtn = $("#btnVoiceSepInstall");
+  if (installBtn) installBtn.onclick = installVoiceSep;
+  _veRenderSepStatus();
   const drop = $("#voiceExtractDrop"), fi = $("#voiceExtractFile");
   if (drop && fi) {
     drop.onclick = e => {
