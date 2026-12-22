@@ -220,7 +220,10 @@ async function init(){
       if ($("#poseModal").classList.contains("open")) { closePoseModal(); return; }
       if ($("#qPromptModal").classList.contains("open")) { closeQueuePromptModal(); return; }
       if ($("#histPromptModal").classList.contains("open")) { closeHistoryPromptModal(); return; }
-      if ($("#aiPromptModal").classList.contains("open")) { closeAiPromptModal(); return; }
+      if ($("#aiPromptModal").classList.contains("open")) {
+        if ($("#aiPromptModal").classList.contains("ai-fullscreen") && typeof setAiFullscreen === "function") { setAiFullscreen(false); return; }
+        closeAiPromptModal(); return;
+      }
       if ($("#voiceModal").classList.contains("open")) { closeVoiceModal(); return; }
       if ($("#photoModal").classList.contains("open")) { closePhotoModal(); return; }
       if (playerState.theater) { toggleTheater(false); return; }

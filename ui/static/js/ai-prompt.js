@@ -524,7 +524,28 @@ function showAiResultView(show){
   if (ra) ra.hidden = !on;
 }
 
+function setAiFullscreen(on){
+  const mask = $("#aiPromptModal");
+  if (!mask) return;
+  const active = !!on;
+  mask.classList.toggle("ai-fullscreen", active);
+  const btn = $("#btnAiFullscreen");
+  if (btn) {
+    btn.textContent = active ? "⤡ 退出全屏" : "⤢ 全屏";
+    btn.title = active ? "退出全屏" : "全屏显示";
+    btn.setAttribute("aria-pressed", active ? "true" : "false");
+    btn.setAttribute("aria-label", active ? "退出全屏" : "全屏显示");
+  }
+}
+
+function toggleAiFullscreen(){
+  const mask = $("#aiPromptModal");
+  if (!mask) return;
+  setAiFullscreen(!mask.classList.contains("ai-fullscreen"));
+}
+
 function openAiPromptModal(){
+  setAiFullscreen(false);
   if (_aiCacheMode && _aiCacheMode !== state.mode) {
     _aiResultCache = {};
     _aiLastResultKey = "";
@@ -553,6 +574,7 @@ function closeAiPromptModal(){
   }
   const m = $("#aiPromptModal");
   if (m) m.classList.remove("open");
+  setAiFullscreen(false);
 }
 
 async function resetAiPromptModal(){
@@ -1445,6 +1467,8 @@ function initAiPrompt(){
   const modal = $("#aiPromptModal");
   if (!modal) return;
   $("#btnAiClose").onclick = closeAiPromptModal;
+  const fsBtn = $("#btnAiFullscreen");
+  if (fsBtn) fsBtn.onclick = toggleAiFullscreen;
   const resetBtn = $("#btnAiReset");
   if (resetBtn) resetBtn.onclick = resetAiPromptModal;
   const cancelBtn = $("#btnAiCancel");
