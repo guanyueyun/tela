@@ -77,6 +77,8 @@ async function init(){
     applyPoseVisibility();
   };
   $("#btnPoseLib").onclick = () => openPoseModal();
+  const btnPoseFs = $("#btnPoseFullscreen");
+  if (btnPoseFs) btnPoseFs.onclick = () => toggleModalFullscreen("poseModal", "btnPoseFullscreen");
   $("#btnPoseModalClose").onclick = closePoseModal;
   // 单段参考图选择（逐段续写）
   $("#btnSegPhotoClose").onclick = closeSegPhotoModal;
@@ -217,14 +219,20 @@ async function init(){
       if ($("#replaceModal").classList.contains("open")) { closeReplaceModal(); return; }
       if ($("#segApplyMainModal").classList.contains("open")) { closeSegApplyMainModal(); return; }
       if ($("#segPhotoModal").classList.contains("open")) { closeSegPhotoModal(); return; }
-      if ($("#poseModal").classList.contains("open")) { closePoseModal(); return; }
+      if ($("#poseModal").classList.contains("open")) {
+        if ($("#poseModal").classList.contains("modal-fullscreen") && typeof setModalFullscreen === "function") { setModalFullscreen("poseModal", "btnPoseFullscreen", false); return; }
+        closePoseModal(); return;
+      }
       if ($("#qPromptModal").classList.contains("open")) { closeQueuePromptModal(); return; }
       if ($("#histPromptModal").classList.contains("open")) { closeHistoryPromptModal(); return; }
       if ($("#aiPromptModal").classList.contains("open")) {
         if ($("#aiPromptModal").classList.contains("ai-fullscreen") && typeof setAiFullscreen === "function") { setAiFullscreen(false); return; }
         closeAiPromptModal(); return;
       }
-      if ($("#voiceModal").classList.contains("open")) { closeVoiceModal(); return; }
+      if ($("#voiceModal").classList.contains("open")) {
+        if ($("#voiceModal").classList.contains("modal-fullscreen") && typeof setModalFullscreen === "function") { setModalFullscreen("voiceModal", "btnVoiceFullscreen", false); return; }
+        closeVoiceModal(); return;
+      }
       if ($("#photoModal").classList.contains("open")) { closePhotoModal(); return; }
       if (playerState.theater) { toggleTheater(false); return; }
       closePromptModal(); closeTemplateModal(); closeJsonModal();

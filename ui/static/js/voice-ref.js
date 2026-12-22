@@ -78,12 +78,14 @@ function _pauseModalAudios(modal){
 /* ---------- 音色管理弹框 ---------- */
 function openVoiceModal(){
   renderVoiceManagerList();
+  if (typeof setModalFullscreen === "function") setModalFullscreen("voiceModal", "btnVoiceFullscreen", false);
   $("#voiceModal").classList.add("open");
 }
 function closeVoiceModal(){
   const modal = $("#voiceModal");
   _pauseModalAudios(modal);
   if (modal) modal.classList.remove("open");
+  if (typeof setModalFullscreen === "function") setModalFullscreen("voiceModal", "btnVoiceFullscreen", false);
 }
 
 function renderVoiceManagerList(){
@@ -291,6 +293,8 @@ function initVoiceRef(){
   if (libBtn) libBtn.onclick = openVoiceModal;
   const modal = $("#voiceModal");
   if (modal) {
+    const fsBtn = $("#btnVoiceFullscreen");
+    if (fsBtn) fsBtn.onclick = () => toggleModalFullscreen("voiceModal", "btnVoiceFullscreen");
     $("#btnVoiceModalClose").onclick = closeVoiceModal;
     $("#btnVoiceUpload").onclick = () => { const inp = $("#voiceUploadInput"); inp.value = ""; inp.click(); };
     $("#voiceUploadInput").onchange = async () => {

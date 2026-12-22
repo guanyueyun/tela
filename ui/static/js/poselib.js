@@ -1,6 +1,7 @@
 /* Tela Studio · 姿态库选择 */
 /* ---------- 姿态库选择 ---------- */
 const POSE_PAGE = 20;
+const POSE_DEFAULT_SYSTEM = "双人缠绵";
 let poseSearchTimer = null;
 function applyPoseVisibility(){
   document.body.classList.toggle("pose-hidden", !!state.poseHidden);
@@ -11,15 +12,17 @@ function openPoseModal(targetSeg){
   state.poseTarget = (typeof targetSeg === "number" && targetSeg >= 2) ? targetSeg : null;
   const th = $("#poseTargetHint");
   if (th) th.textContent = state.poseTarget ? `· 选择到：第 ${state.poseTarget} 段参考图` : "· 选择到：主参考照片";
-  state.poseLib.q = ""; state.poseLib.system = ""; state.poseLib.category = "";
+  state.poseLib.q = ""; state.poseLib.system = POSE_DEFAULT_SYSTEM; state.poseLib.category = "";
   $("#poseSearch").value = "";
-  $("#poseSystem").value = "";
+  $("#poseSystem").value = POSE_DEFAULT_SYSTEM;
   $("#poseCategory").value = "";
+  if (typeof setModalFullscreen === "function") setModalFullscreen("poseModal", "btnPoseFullscreen", false);
   $("#poseModal").classList.add("open");
   loadPoseLibrary(true);
 }
 function closePoseModal(){
   $("#poseModal").classList.remove("open");
+  if (typeof setModalFullscreen === "function") setModalFullscreen("poseModal", "btnPoseFullscreen", false);
   state.poseTarget = null;
 }
 async function loadPoseLibrary(reset){
@@ -56,14 +59,24 @@ async function loadPoseLibrary(reset){
 function fillPoseFilters(data){
   const sysSel = $("#poseSystem"), catSel = $("#poseCategory");
   if (sysSel.options.length <= 1 && data.systems && data.systems.length) {
-    const cur = state.poseLib.system;
     sysSel.innerHTML = '<option value="">全部体系</option>' + data.systems.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join("");
-    sysSel.value = cur;
   }
   if (catSel.options.length <= 1 && data.categories && data.categories.length) {
-    const cur = state.poseLib.category;
     catSel.innerHTML = '<option value="">全部分类</option>' + data.categories.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join("");
-    catSel.value = cur;
+  }
+  const wantSys = state.poseLib.system || "";
+  if (wantSys && Array.from(sysSel.options).some(o => o.value === wantSys)) {
+    sysSel.value = wantSys;
+  } else {
+    sysSel.value = "";
+    state.poseLib.system = "";
+  }
+  const wantCat = state.poseLib.category || "";
+  if (wantCat && Array.from(catSel.options).some(o => o.value === wantCat)) {
+    catSel.value = wantCat;
+  } else {
+    catSel.value = "";
+    state.poseLib.category = "";
   }
 }
 function poseUploadFor(id){
