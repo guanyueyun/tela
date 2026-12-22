@@ -370,7 +370,8 @@ def _append_segment_detail(lines, s, mode):
                 elif p.get("voice"):
                     parts.append(
                         f"<Picture {subj}> / <Subject {subj}>（已绑定音色：{p['voice']}，说话人用 (S{subj})；"
-                        "音色参考块由程序在渲染时自动注入，正文不要写 <Audio> 标签）"
+                        "summary 必须以 [reference generation + audio reference] 开头，台词必须写成 "
+                        "<Subject N> (SN) says, <d>[语言] 台词</d>；音色参考块由程序在渲染时自动注入，正文不要写 <Audio> 标签）"
                     )
                 else:
                     parts.append(f"<Picture {subj}> / <Subject {subj}>（未绑定音色，AI 自动音色）")

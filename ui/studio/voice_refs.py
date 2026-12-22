@@ -459,6 +459,50 @@ def strip_voice_prompt(prompt_text):
     return text.strip()
 
 
+def _ensure_audio_reference_prefix(text):
+    """确保 summary 以 audio reference 任务前缀开头，避免模型直接复用参考音频。"""
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        m = re.match(r"^([ \t]*summary[ \t]*:[ \t]*)(.*)$", line, re.I)
+        if not m:
+            continue
+        inline = m.group(2).strip()
+        if inline:
+            content_idx = i
+            content = inline
+            heading_prefix = m.group(1)
+        else:
+            content_idx = None
+            content = ""
+            heading_prefix = ""
+            for j in range(i + 1, len(lines)):
+                if lines[j].strip():
+                    content_idx = j
+                    content = lines[j].strip()
+                    break
+            if content_idx is None:
+                return text
+        cm = re.match(r"^\[([^\]]*)\](.*)$", content)
+        if cm:
+            tasks = [t.strip() for t in cm.group(1).split("+") if t.strip()]
+            lows = [t.lower() for t in tasks]
+            if "audio reuse" in lows:
+                tasks = [t for t in tasks if t.lower() != "audio reuse"]
+                lows = [t.lower() for t in tasks]
+            if "audio reference" not in lows:
+                tasks.append("audio reference")
+            new_content = "[" + " + ".join(tasks) + "]" + cm.group(2)
+        else:
+            new_content = "[reference generation + audio reference] " + content
+        if content_idx == i:
+            lines[i] = heading_prefix + new_content
+        else:
+            indent = re.match(r"^([ \t]*)", lines[content_idx]).group(1)
+            lines[content_idx] = indent + new_content
+        return "\n".join(lines) + ("\n" if text.endswith("\n") else "")
+    return text
+
+
 def apply_voice_prompt(prompt_text, bindings):
     """向官方六段式提示词注入可重复执行的 Audio/Subject 绑定。"""
     text = as_text(prompt_text)
@@ -466,6 +510,7 @@ def apply_voice_prompt(prompt_text, bindings):
     text = _strip_voice_block(text, VOICE_RET_START, VOICE_RET_END)
     if not bindings:
         return text
+    text = _ensure_audio_reference_prefix(text)
     definitions = "\n".join(
         f"<Audio {b['audio']}> is the voice-timbre reference for <Subject {b['subject']}> (S{b['subject']})."
         for b in bindings

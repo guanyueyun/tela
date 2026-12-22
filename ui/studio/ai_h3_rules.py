@@ -194,10 +194,11 @@ Strict MiniMax-H3 Rules:
    - In detailed_description, accurately depict the exact posture, limb placement, and camera angle shown in the pose reference in natural photorealistic terms.
 3. Retention markers: retention_analysis MUST have one line per <Subject N> stating what is referenced and to what degree, using official relation terms: fully_preserved, partially_preserved, attribute_transfer, or weak_reference (include face, body proportions, and wardrobe preservation).
 4. Shots & timeline: Start detailed_description directly with [Shot 1] (NO timestamp on [Shot 1]), establishing overall visual style, lens focal length, lighting, and initial composition. If cutting to another shot, use strictly increasing timestamps within the effective duration (0.00s to {eff_sec:.2f}s), e.g., [Shot 2] At 00:04.500, the camera cuts to... Only cut when introducing a new subject, space, state, viewpoint, or time; otherwise use smooth camera movement with formula: movement type + amplitude + speed (e.g., pushes in with small amplitude at slow speed).
-5. Speakers & dialogue: Speaker IDs follow subject numbers (<Subject 1> -> (S1), <Subject 2> -> (S2), ...). Write spoken lines as: <Subject N> (SN) says, <d>[Chinese] ...</d> (only language tag + original line inside <d>). For off-screen voiceover, write "says in an off-screen voiceover" and note closed lips. Use <scenetrans> for dialogue spanning a cut and <cutoff> for mid-sentence cutoff. Fit dialogue length to {eff_sec:.2f}s.
+5. Speakers & dialogue: Speaker IDs follow subject numbers (<Subject 1> -> (S1), <Subject 2> -> (S2), ...). Every spoken, whispered, or sung line MUST be written as: <Subject N> (SN) says, <d>[Chinese] ...</d> (exact words only inside <d>, with the language tag). Never write dialogue only in plain quotes, 「」, or paraphrased speech, and never omit <d> when a character speaks. For off-screen voiceover, write "says in an off-screen voiceover" and note closed lips. Use <scenetrans> for dialogue spanning a cut and <cutoff> for mid-sentence cutoff. Fit dialogue length to {eff_sec:.2f}s.
 6. Audio separation: Do NOT write <Audio N> definitions, [Tela Studio voice ...] blocks, or audio-reference retention lines (the application injects bound voices automatically). overall_soundscape (1-4 sentences) covers ambient, physical, and non-verbal human sounds ONLY (do not repeat dialogue or music). non_diegetic_music (1-3 sentences) covers audience-only background music (instrumentation, tempo, dynamics); write N/A if no music.
-7. Concrete writing: Write visible or audible events in playback order (320-480 English words for detailed_description). Avoid vague abstract praise. Respect every per-segment instruction and overall requirement; when an existing prompt is provided, preserve its valid structure/details and only modify requested parts.
-8. {anti_distort}{extra_block}{single_rule}
+7. Summary task prefix: Start summary: with a bracketed task prefix. Use [reference generation] for reference-based generation; when any <Audio N> voice-timbre reference is bound, use [reference generation + audio reference]. Never use [audio reuse] unless the user explicitly asks to reuse/copy the original audio signal verbatim.
+8. Concrete writing: Write visible or audible events in playback order (320-480 English words for detailed_description). Avoid vague abstract praise. Respect every per-segment instruction and overall requirement; when an existing prompt is provided, preserve its valid structure/details and only modify requested parts.
+9. {anti_distort}{extra_block}{single_rule}
 9. Output ONLY the prompt text. No markdown code fences, no explanations outside the prompt.{multi_rules}"""
 
     label = MODE_NAMES.get(mode, mode)
@@ -280,6 +281,7 @@ NEG_QUALITY_RE = re.compile(
     re.I,
 )
 DIALOGUE_AND_QUOTES_RE = re.compile(r"<d>.*?</d>|\"[^\"]*\"|“[^”]*”", re.S)
+DIALOGUE_TAG_RE = re.compile(r"<d>", re.I)
 CJK_CHAR_RE = re.compile(r"[\u4e00-\u9fff]")
 
 
@@ -338,6 +340,22 @@ def validate_h3_output(text, mode, frames, segs, target, truncated=False):
                 if missing_pose:
                     tags = "、".join(f"<Picture {n}>" for n in missing_pose)
                     warnings.append(f"{prefix}未在提示词中提及姿势参考图 {tags} 的姿势/机位参考说明")
+            has_voice = any(
+                isinstance(p, dict) and p.get("voice") and not p.get("pose")
+                for p in seg["photos"]
+            )
+            if has_voice:
+                sm = re.search(r"(?im)^[ \t]*summary[ \t]*:[ \t]*(.*)$", body)
+                summary_line = ""
+                if sm:
+                    summary_line = sm.group(1)
+                    if not summary_line.strip():
+                        after = body[sm.end():].lstrip("\r\n")
+                        summary_line = after.splitlines()[0] if after.splitlines() else ""
+                if "audio reference" not in summary_line.lower():
+                    warnings.append(f"{prefix}summary 缺少 [audio reference] 任务前缀（已绑定参考音色时需标注，否则模型可能直接复用参考音频）")
+                if not DIALOGUE_TAG_RE.search(body):
+                    warnings.append(f"{prefix}已绑定参考音色但正文未使用 <d>[语言] ...</d> 台词标签，可能无法生成新语音而直接复用参考音频")
 
         # 校验正文是否误用大段中文（排除 <d> 台词与双引号屏幕文字）
         stripped_body = DIALOGUE_AND_QUOTES_RE.sub("", body)
