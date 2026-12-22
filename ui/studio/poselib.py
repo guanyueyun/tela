@@ -162,6 +162,7 @@ def import_poselib_pose(pid):
     safe_id = re.sub(r"[^A-Za-z0-9_-]+", "_", pid) or uuid.uuid4().hex[:8]
     name = f"pose_{safe_id}{ext}"
     target = UPLOAD_DIR / name
+    meta = None
     if not target.exists():
         UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src, target)
@@ -172,8 +173,10 @@ def import_poselib_pose(pid):
                     meta["assign"][name] = ["姿势"]
                     save_uploads_meta(meta)
         except Exception:
-            pass
+            meta = None
     st = target.stat()
+    if meta is None:
+        meta = load_uploads_meta()
     return {
         "name": name,
         "path": str(target),
@@ -181,5 +184,6 @@ def import_poselib_pose(pid):
         "mtime": time.strftime("%Y-%m-%d %H:%M", time.localtime(st.st_mtime)),
         "mtime_ms": int(st.st_mtime * 1000),
         "size_kb": round(st.st_size / 1024, 1),
-        "cats": load_uploads_meta()["assign"].get(name, []),
+        "cats": meta["assign"].get(name, []),
+        "pose": name in set(meta.get("pose") or []),
     }, None

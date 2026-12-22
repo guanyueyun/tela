@@ -24,7 +24,7 @@ def handle_get_state(handler, path, parsed, qs, body):
         "history": list_history(),
         "chains": list_chains(),
         "sources": list_sources(),
-        "uploads": list_uploads(),
+        "uploads": list_uploads(umeta),
         "upload_categories": umeta["categories"],
         "upload_pinned": umeta["pinned"],
         "prompts": load_prompts(),

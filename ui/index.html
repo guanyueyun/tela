@@ -66,7 +66,7 @@
       </div>
     </div>
 
-    <div class="card stack">
+    <div class="card stack prompt-card">
       <div class="card-head">
         <h3>提示词管理</h3>
         <div class="card-head-tools">
@@ -75,30 +75,41 @@
           <button type="button" class="link-btn" id="btnPromptExpand" title="在大窗口编辑提示词（Ctrl+Enter 应用）">⤢ 放大编辑</button>
         </div>
       </div>
-      <div class="pm-row pm-import-row">
-        <button class="pm-btn save" id="btnPromptAi" title="根据描述用 AI 生成提示词">AI 生成</button>
-        <button class="pm-btn" id="btnPromptImport">导入提示词</button>
-        <button class="pm-btn" id="btnPromptTemplateView">查看模板</button>
-        <button class="pm-btn" id="btnPromptJsonView">JSON示例</button>
-        <a class="pm-btn" id="btnPromptTemplate" href="/prompt_import_template.txt" download="提示词导入模板.txt" style="display:inline-flex;align-items:center;text-decoration:none">下载模板</a>
-        <span class="hintline" id="promptImportStatus"></span>
-        <input type="file" id="promptImportFile" accept=".txt,.json,text/plain,application/json" style="display:none">
+
+      <div class="prompt-actions">
+        <div class="prompt-actions-main">
+          <button class="pm-btn save prompt-ai-btn" id="btnPromptAi" title="根据描述用 AI 生成提示词">✦ AI 生成</button>
+          <button class="pm-btn" id="btnPromptImport">导入提示词</button>
+        </div>
+        <div class="prompt-actions-sub">
+          <button class="pm-btn ghost" id="btnPromptTemplateView" title="查看提示词导入模板">查看模板</button>
+          <button class="pm-btn ghost" id="btnPromptJsonView" title="查看 JSON 示例与书写建议">JSON 示例</button>
+          <a class="pm-btn ghost" id="btnPromptTemplate" href="/prompt_import_template.txt" download="提示词导入模板.txt" title="下载提示词导入模板">下载模板</a>
+        </div>
       </div>
+      <div class="hintline prompt-import-status" id="promptImportStatus"></div>
+      <input type="file" id="promptImportFile" accept=".txt,.json,text/plain,application/json" style="display:none">
       <div class="import-warn" id="importWarnBox" style="display:none"></div>
-      <div class="pm-row">
-        <select id="promptSelect"></select>
+
+      <div class="prompt-lib-row">
+        <select id="promptSelect" title="选择提示词库中的提示词"></select>
         <button class="pm-btn" id="btnPromptNew" title="新建空白提示词（不删除提示词库已有内容，参考图与参数保持不变）">新增</button>
         <button class="pm-btn" id="btnPromptReset" title="放弃当前修改，恢复为提示词库已保存内容；未选择提示词时清空为空白">重置</button>
-        <button class="pm-btn del" id="btnPromptDelete">删除</button>
+        <button class="pm-btn del" id="btnPromptDelete" title="删除当前提示词库条目">删除</button>
       </div>
-      <div class="pm-name-row">
+
+      <div class="prompt-name-row">
         <input type="text" id="promptName" placeholder="提示词名称（保存时必填）">
         <button class="pm-btn save" id="btnPromptSave">保存</button>
         <button class="pm-btn" id="btnPromptSaveAs">另存为</button>
       </div>
+
       <textarea id="prompt" spellcheck="false" placeholder="输入提示词，或从上方提示词库选择…"></textarea>
       <div class="hintline" id="photoMapping"></div>
-      <div class="hintline">提示词库按当前生成模式过滤；人物参考模式下用 &lt;Subject 1&gt; / &lt;Picture 1&gt;、&lt;Subject 2&gt; / &lt;Picture 2&gt;… 引用多张照片中的人物。</div>
+      <div class="prompt-tip">
+        <span class="prompt-tip-ico">💡</span>
+        <span class="prompt-tip-txt">提示词库按当前生成模式过滤；人物参考模式下用 <code>&lt;Subject 1&gt;</code> / <code>&lt;Picture 1&gt;</code>、<code>&lt;Subject 2&gt;</code> / <code>&lt;Picture 2&gt;</code>… 引用多张照片中的人物。</span>
+      </div>
     </div>
 
     <div class="card stack">

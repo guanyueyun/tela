@@ -57,8 +57,9 @@ def save_uploads_meta(meta):
         pass
 
 
-def list_uploads():
-    meta = load_uploads_meta()
+def list_uploads(meta=None):
+    if meta is None:
+        meta = load_uploads_meta()
     assign = meta["assign"]
     pose_set = set(meta.get("pose") or [])
     entries = []
@@ -87,9 +88,10 @@ def list_uploads():
 
 
 # ---------- JSON 导入：参考图 + 提示词（支持每段单独指定参考图） ----------
-def upload_item(p):
+def upload_item(p, meta=None):
     st = p.stat()
-    meta = load_uploads_meta()
+    if meta is None:
+        meta = load_uploads_meta()
     return {
         "name": p.name,
         "path": str(p),

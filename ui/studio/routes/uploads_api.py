@@ -39,7 +39,7 @@ def _active_in_use_image_names():
 def handle_get_uploads(handler, path, parsed, qs, body):
     """GET /api/uploads"""
     umeta = load_uploads_meta()
-    handler.send_json({"uploads": list_uploads(), "categories": umeta["categories"], "pinned": umeta["pinned"]})
+    handler.send_json({"uploads": list_uploads(umeta), "categories": umeta["categories"], "pinned": umeta["pinned"]})
 
 
 def handle_post_upload(handler, path, parsed, qs, body):
@@ -109,7 +109,7 @@ def handle_post_uploads_delete(handler, path, parsed, qs, body):
                 save_uploads_meta(meta)
             unbind_images(deleted)
     umeta = load_uploads_meta()
-    res = {"ok": len(failed) == 0, "deleted": deleted, "uploads": list_uploads(), "categories": umeta["categories"], "pinned": umeta["pinned"]}
+    res = {"ok": len(failed) == 0, "deleted": deleted, "uploads": list_uploads(umeta), "categories": umeta["categories"], "pinned": umeta["pinned"]}
     if failed:
         res["error"] = "以下图片正被系统占用，删除失败：" + "、".join(failed)
         handler.send_json(res, 409)
@@ -145,7 +145,7 @@ def handle_post_uploads_categories(handler, path, parsed, qs, body):
                 assign[k] = vs
         meta["assign"] = assign
         save_uploads_meta(meta)
-    handler.send_json({"ok": True, "categories": cats, "pinned": meta["pinned"], "uploads": list_uploads()})
+    handler.send_json({"ok": True, "categories": cats, "pinned": meta["pinned"], "uploads": list_uploads(meta)})
 
 
 def handle_post_uploads_categories_assign(handler, path, parsed, qs, body):
@@ -183,7 +183,7 @@ def handle_post_uploads_categories_assign(handler, path, parsed, qs, body):
                 meta["assign"].pop(name, None)
             changed += 1
         save_uploads_meta(meta)
-    handler.send_json({"ok": True, "changed": changed, "categories": meta["categories"], "pinned": meta["pinned"], "uploads": list_uploads()})
+    handler.send_json({"ok": True, "changed": changed, "categories": meta["categories"], "pinned": meta["pinned"], "uploads": list_uploads(meta)})
 
 
 def handle_post_uploads_pose(handler, path, parsed, qs, body):
@@ -215,7 +215,7 @@ def handle_post_uploads_pose(handler, path, parsed, qs, body):
         "changed": changed,
         "categories": meta["categories"],
         "pinned": meta["pinned"],
-        "uploads": list_uploads(),
+        "uploads": list_uploads(meta),
     })
 
 
@@ -267,8 +267,8 @@ def handle_post_uploads_replace(handler, path, parsed, qs, body):
     umeta = load_uploads_meta()
     handler.send_json({
         "ok": True,
-        "item": upload_item(target),
-        "uploads": list_uploads(),
+        "item": upload_item(target, umeta),
+        "uploads": list_uploads(umeta),
         "categories": umeta["categories"],
         "pinned": umeta["pinned"],
     })
