@@ -451,11 +451,22 @@ def _insert_voice_block(text, heading, block, next_heading, prepend):
     return section + text if prepend else text.rstrip() + "\n\n" + section
 
 
+VOICE_INJECTED_DEF_RE = re.compile(
+    r"(?m)^[ \t]*<Audio\s+\d+>[ \t]+is[ \t]+the[ \t]+voice-timbre[ \t]+reference[ \t]+for[ \t]+<Subject\s+\d+>[ \t]+\(S\d+\)\.[ \t]*\n?"
+)
+VOICE_INJECTED_RET_RE = re.compile(
+    r"(?m)^[ \t]*<Audio\s+\d+>[ \t]*:[ \t]*reference[ \t]+-[ \t]+<Subject\s+\d+>[ \t]+\(S\d+\)[ \t]+follows[ \t]+<Audio\s+\d+>'s[ \t]+voice[ \t]+timbre[ \t]+and[ \t]+delivery[ \t]+without[ \t]+copying[ \t]+the[ \t]+original[ \t]+signal\.[ \t]*\n?"
+)
+
+
 def strip_voice_prompt(prompt_text):
     """剥离自动注入的 Tela Studio 音色绑定块，还原用户原始提示词。"""
     text = as_text(prompt_text)
     text = _strip_voice_block(text, VOICE_DEF_START, VOICE_DEF_END)
     text = _strip_voice_block(text, VOICE_RET_START, VOICE_RET_END)
+    text = VOICE_INJECTED_DEF_RE.sub("", text)
+    text = VOICE_INJECTED_RET_RE.sub("", text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
     return text.strip()
 
 
@@ -505,9 +516,7 @@ def _ensure_audio_reference_prefix(text):
 
 def apply_voice_prompt(prompt_text, bindings):
     """向官方六段式提示词注入可重复执行的 Audio/Subject 绑定。"""
-    text = as_text(prompt_text)
-    text = _strip_voice_block(text, VOICE_DEF_START, VOICE_DEF_END)
-    text = _strip_voice_block(text, VOICE_RET_START, VOICE_RET_END)
+    text = strip_voice_prompt(prompt_text)
     if not bindings:
         return text
     text = _ensure_audio_reference_prefix(text)
@@ -520,7 +529,5 @@ def apply_voice_prompt(prompt_text, bindings):
         f"<Audio {b['audio']}>'s voice timbre and delivery without copying the original signal."
         for b in bindings
     )
-    def_block = VOICE_DEF_START + "\n" + definitions + "\n" + VOICE_DEF_END
-    ret_block = VOICE_RET_START + "\n" + retention + "\n" + VOICE_RET_END
-    text = _insert_voice_block(text, "subject_definitions", def_block, "summary", True)
-    return _insert_voice_block(text, "retention_analysis", ret_block, "detailed_description", False)
+    text = _insert_voice_block(text, "subject_definitions", definitions, "summary", True)
+    return _insert_voice_block(text, "retention_analysis", retention, "detailed_description", False)

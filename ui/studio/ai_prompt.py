@@ -373,7 +373,8 @@ def _append_segment_detail(lines, s, mode):
                         "summary 必须以 [reference generation + audio reference] 开头并提及 <Audio N>，台词必须写成 "
                         "<Subject N> (SN) says, <d>[语言] 台词</d>；<d> 内必须是真实可读的台词句子，禁止只写呻吟/拟声词/省略号，"
                         "呻吟喘息写到正文或 overall_soundscape，否则 H3 会直接复用参考音频；"
-                        "音色参考块由程序在渲染时自动注入，正文不要写 <Audio> 标签）"
+                        "音色由参考音色决定，正文不要写具体音色/音高形容词（如 sweet/bright/high-pitched/deep/husky/airy），"
+                        "只描述语气/情绪/音量/节奏；音色参考块由程序在渲染时自动注入，正文不要写 <Audio> 标签）"
                     )
                 else:
                     parts.append(f"<Picture {subj}> / <Subject {subj}>（未绑定音色，AI 自动音色）")

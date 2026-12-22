@@ -172,6 +172,7 @@ def build_h3_system_prompt(mode, frames, seg_count, target, chain_continue, styl
             "If any <d> line contains only moans, gasps, sighs, interjections, onomatopoeia, or ellipsis strings, replace it with a short real spoken sentence "
             "that fits the scene (keep the original meaning as much as possible) and move non-verbal vocalizations into detailed_description/overall_soundscape outside <d>. "
             "Remove any manually written <Audio N> definitions, audio-reference retention lines, or [Tela Studio voice ...] blocks from the existing prompt; the application injects voice blocks automatically. "
+            "When a voice reference is bound, remove or neutralize concrete vocal timbre/pitch adjectives (sweet, bright, high-pitched, low-pitched, deep-voiced, husky, raspy, airy, etc.) and replace them with delivery/emotion/volume/pace descriptions plus an explicit <Audio N> voice-timbre reference, so the reference audio defines the timbre. "
             "If the existing prompt is already compliant, polish lightly rather than rewriting heavily."
         )
 
@@ -209,7 +210,7 @@ Strict MiniMax-H3 Rules:
 4. Shots & timeline: Start detailed_description directly with [Shot 1] (NO timestamp on [Shot 1]), establishing overall visual style, lens focal length, lighting, and initial composition. If cutting to another shot, use strictly increasing timestamps within the effective duration (0.00s to {eff_sec:.2f}s), e.g., [Shot 2] At 00:04.500, the camera cuts to... Only cut when introducing a new subject, space, state, viewpoint, or time; otherwise use smooth camera movement with formula: movement type + amplitude + speed (e.g., pushes in with small amplitude at slow speed).
 5. Speakers & dialogue: Speaker IDs follow subject numbers (<Subject 1> -> (S1), <Subject 2> -> (S2), ...). Every spoken, whispered, or sung line MUST be written as: <Subject N> (SN) says, <d>[Chinese] ...</d> (exact words only inside <d>, with the language tag). Never write dialogue only in plain quotes, 「」, or paraphrased speech, and never omit <d> when a character speaks. Inside <d>, write REAL pronounceable spoken words/sentences only — NEVER put only moans, gasps, sighs, laughter, interjections, onomatopoeia, or ellipsis strings (e.g. 唔……嗯……啊……) inside <d>; describe non-verbal vocalizations in detailed_description/overall_soundscape outside <d>. When a speaker has a bound <Audio N> voice reference, include at least one short real spoken line in <d> for that speaker so H3 synthesizes new speech instead of reusing the reference audio. For off-screen voiceover, write "says in an off-screen voiceover" and note closed lips. Use <scenetrans> for dialogue spanning a cut and <cutoff> for mid-sentence cutoff. Fit dialogue length to {eff_sec:.2f}s.
 6. Audio separation: Do NOT write <Audio N> definitions, [Tela Studio voice ...] blocks, or audio-reference retention lines (the application injects bound voices automatically). overall_soundscape (1-4 sentences) covers ambient, physical, and non-verbal human sounds ONLY (do not repeat dialogue or music). non_diegetic_music (1-3 sentences) covers audience-only background music (instrumentation, tempo, dynamics); write N/A if no music.
-7. Summary task prefix: Start summary: with a bracketed task prefix. Use [reference generation] for reference-based generation; when any <Audio N> voice-timbre reference is bound, use [reference generation + audio reference]. Never use [audio reuse] unless the user explicitly asks to reuse/copy the original audio signal verbatim. When a voice reference is bound, also mention <Audio N> in summary and cite it in detailed_description where the voice applies, stating it is used strictly as a voice-timbre reference without copying the original signal.
+7. Summary task prefix: Start summary: with a bracketed task prefix. Use [reference generation] for reference-based generation; when any <Audio N> voice-timbre reference is bound, use [reference generation + audio reference]. Never use [audio reuse] unless the user explicitly asks to reuse/copy the original audio signal verbatim. When a voice reference is bound, also mention <Audio N> in summary and cite it in detailed_description where the voice applies, stating it is used strictly as a voice-timbre reference without copying the original signal. IMPORTANT: when a voice reference is bound, do NOT invent or specify vocal timbre/pitch adjectives (e.g., sweet, bright, high-pitched, low-pitched, deep-voiced, husky, raspy, airy); let <Audio N> define the voice timbre, and describe only delivery, emotion, volume, breathiness, and pace (e.g., whispering, trembling, soft, slow).
 8. Concrete writing: Write visible or audible events in playback order (320-480 English words for detailed_description). Avoid vague abstract praise. Respect every per-segment instruction and overall requirement; when an existing prompt is provided, preserve its valid structure/details and only modify requested parts.
 9. {anti_distort}{extra_block}{single_rule}{opt_block}
 9. Output ONLY the prompt text. No markdown code fences, no explanations outside the prompt.{multi_rules}"""
@@ -299,6 +300,11 @@ DIALOGUE_AND_QUOTES_RE = re.compile(r"<d>.*?</d>|\"[^\"]*\"|“[^”]*”", re.S
 DIALOGUE_TAG_RE = re.compile(r"<d>", re.I)
 DIALOGUE_CONTENT_RE = re.compile(r"<d>(.*?)</d>", re.S | re.I)
 NONVERBAL_INTERJECTIONS = set("嗯啊唔哦呜哈呀呃唉嘛喔噢呼喘哼嘶哎诶欸喔噢哼啊")
+VOICE_TIMBRE_ADJ_RE = re.compile(
+    r"\b(?:sweet|bright|high[- ]pitched|low[- ]pitched|husky|raspy|nasal|deep[- ]voiced|thin[- ]voiced|melodic|shrill|airy|bell[- ]like)\b",
+    re.I,
+)
+VOICE_CONTEXT_RE = re.compile(r"\b(?:timbre|voice|vocal|pitch|delivery|sings?|speaks?|whispers?|says)\b", re.I)
 CJK_CHAR_RE = re.compile(r"[\u4e00-\u9fff]")
 
 
@@ -397,6 +403,15 @@ def validate_h3_output(text, mode, frames, segs, target, truncated=False):
                 if bad_dlg is not None:
                     snippet = bad_dlg[:40] + ("…" if len(bad_dlg) > 40 else "")
                     warnings.append(f"{prefix}<d> 台词「{snippet}」仅含呻吟/拟声词或过短，H3 可能直接复用参考音频；请改为真实可读的台词句子，把呻吟/喘息写到正文或 overall_soundscape")
+                timbre_adjs = []
+                for line in body.splitlines():
+                    if VOICE_CONTEXT_RE.search(line):
+                        for m_adj in VOICE_TIMBRE_ADJ_RE.finditer(line):
+                            w_adj = m_adj.group(0)
+                            if w_adj.lower() not in [x.lower() for x in timbre_adjs]:
+                                timbre_adjs.append(w_adj)
+                if timbre_adjs:
+                    warnings.append(f"{prefix}已绑定参考音色但正文包含具体音色形容词（{', '.join(timbre_adjs)}），可能与参考音色冲突；建议删除音色形容词，只保留 <Audio N> 音色参考并描述语气/情绪/音量/节奏")
 
         # 校验正文是否误用大段中文（排除 <d> 台词与双引号屏幕文字）
         stripped_body = DIALOGUE_AND_QUOTES_RE.sub("", body)
