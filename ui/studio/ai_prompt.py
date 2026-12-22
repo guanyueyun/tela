@@ -100,6 +100,7 @@ def _mask_key(key):
 
 
 def ai_status():
+    from .ai_poselib import poselib_status
     cfg = load_ai_config()
     ref_status = inspect_ref_dirs(cfg["ref_dirs"])
     return {
@@ -109,6 +110,7 @@ def ai_status():
         "api_key_hint": _mask_key(cfg["api_key"]),
         "ref_dirs": cfg["ref_dirs"],
         "ref_status": ref_status,
+        "poselib_status": poselib_status(),
         "reasoning_effort": cfg["reasoning_effort"],
         "style_presets": style_presets_info(),
     }
@@ -197,6 +199,7 @@ def _strip_leading_segment_marker(text):
 
 
 def _append_segment_detail(lines, s, mode):
+    from .ai_poselib import format_pose_label
     i = s["index"]
     lines.append(f"【第 {i} 段】")
     if mode == "ref":
@@ -204,7 +207,14 @@ def _append_segment_detail(lines, s, mode):
             parts = []
             for p in s["photos"]:
                 subj = p["subject"]
-                if p.get("voice"):
+                pose = p.get("pose")
+                if pose:
+                    plabel = format_pose_label(pose) or "姿势参考"
+                    parts.append(
+                        f"<Picture {subj}>（【姿势与机位参考图，非人物外观参考】：{plabel} — "
+                        "仅参考人体姿势、肢体位置与机位角度，严禁沿用线条画风/人偶外观/白底，也不要作为独立人物角色 <Subject>）"
+                    )
+                elif p.get("voice"):
                     parts.append(f"<Picture {subj}> / <Subject {subj}>（已绑定音色：{p['voice']}，说话人用 (S{subj})）")
                 else:
                     parts.append(f"<Picture {subj}> / <Subject {subj}>（未绑定音色，AI 自动音色）")
@@ -212,7 +222,14 @@ def _append_segment_detail(lines, s, mode):
         else:
             lines.append("- 本段参考图：未选择（请用 1-2 个通用 <Subject N> / <Picture N> 编写）")
     elif mode == "i2v":
-        lines.append("- 本段首帧图：" + ("已选择，对应 <Picture 1>" if s["photos"] else "未选择"))
+        if s["photos"]:
+            pose = s["photos"][0].get("pose")
+            if pose:
+                lines.append(f"- 本段首帧图：已选择，对应 <Picture 1>（姿势参考：{format_pose_label(pose)}）")
+            else:
+                lines.append("- 本段首帧图：已选择，对应 <Picture 1>")
+        else:
+            lines.append("- 本段首帧图：未选择")
     else:
         lines.append("- 本段参考图：文生视频无需参考图")
     if i == 1:
@@ -282,6 +299,7 @@ def build_user_message(global_instruction, mode, frames, segs, target, chain_con
 
 
 def _normalize_photos(raw):
+    from .ai_poselib import lookup_pose_by_filename
     photos = []
     for p in (raw or [])[:8]:
         if not isinstance(p, dict):
@@ -291,7 +309,24 @@ def _normalize_photos(raw):
         except (TypeError, ValueError):
             continue
         if 1 <= subj <= 8:
-            photos.append({"subject": subj, "voice": as_text(p.get("voice") or "").strip()[:80]})
+            name = as_text(p.get("name") or "").strip()[:160]
+            pose = lookup_pose_by_filename(name) if name else None
+            if not pose and p.get("is_pose"):
+                pose = {
+                    "id": "",
+                    "key": "",
+                    "code": as_text(p.get("pose_code") or "").strip()[:32],
+                    "name": as_text(p.get("pose_name") or "").strip()[:80],
+                    "system": "",
+                    "category": "",
+                    "angle": as_text(p.get("pose_angle") or "").strip()[:24],
+                }
+            photos.append({
+                "subject": subj,
+                "voice": as_text(p.get("voice") or "").strip()[:80],
+                "name": name,
+                "pose": pose,
+            })
     photos.sort(key=lambda x: x["subject"])
     return photos
 
@@ -937,6 +972,7 @@ def build_describe_user_message(global_instruction, mode, frames, segs, target, 
         "",
         "分段配置：",
     ]
+    from .ai_poselib import format_pose_label
     for s in segs:
         i = s["index"]
         lines.append(f"【第 {i} 段】")
@@ -944,11 +980,13 @@ def build_describe_user_message(global_instruction, mode, frames, segs, target, 
             if s["photos"]:
                 parts = []
                 for p in s["photos"]:
-                    if p.get("voice"):
+                    if p.get("pose"):
+                        parts.append(f"姿势参考图（{format_pose_label(p['pose']) or '姿势参考'}）")
+                    elif p.get("voice"):
                         parts.append(f"人物 {p['subject']}（有音色参考：{p['voice']}）")
                     else:
                         parts.append(f"人物 {p['subject']}")
-                lines.append("- 本段参考图人物：" + "、".join(parts))
+                lines.append("- 本段参考图：" + "、".join(parts))
             else:
                 lines.append("- 本段参考图人物：未选择参考图")
         elif mode == "i2v":

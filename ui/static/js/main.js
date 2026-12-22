@@ -3,6 +3,8 @@ async function init(){
   initVoiceRef();
   initPhotoPreview();
   initAiPrompt();
+  initAiPoseMatch();
+  initAiGlobalHistory();
   document.querySelectorAll("#modeSeg button").forEach(b => b.onclick = () => {
     if (b.dataset.mode === state.mode) return;
     setMode(b.dataset.mode, false);
@@ -203,6 +205,7 @@ async function init(){
       if ($("#voicePickModal").classList.contains("open")) { closeVoicePickModal(); return; }
       if ($("#photoPreviewModal").classList.contains("open")) { closePhotoPreview(); return; }
       if ($("#aiConfigModal").classList.contains("open")) { closeAiConfigModal(); return; }
+      if ($("#aiGlobalHistoryModal").classList.contains("open")) { closeAiGlobalHistoryModal(); return; }
       if ($("#inputModal").classList.contains("open")) { closeInputModal(null); return; }
       if ($("#catAddImgModal").classList.contains("open")) { closeCatAddImgModal(); return; }
       if ($("#catEditModal").classList.contains("open")) { closeCatEditModal(); return; }

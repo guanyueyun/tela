@@ -98,6 +98,30 @@ async function refreshAiHints(opts){
     refCb.disabled = !rs.ready;
     refCb.checked = rs.ready ? loadAiUseRefPref() : false;
   }
+  const poseHint = $("#aiPoseLibHint");
+  const poseCb = $("#aiUsePoseLib");
+  const ps = st.poselib_status || {};
+  const poseUsable = !!ps.available && state.mode !== "t2v";
+  if (poseHint) {
+    poseHint.classList.remove("ok", "warn");
+    if (state.mode === "t2v") {
+      poseHint.textContent = "文生视频无需姿势图";
+    } else if (ps.available) {
+      poseHint.textContent = `就绪（${ps.group_count || 0} 组姿势）`;
+      poseHint.classList.add("ok");
+    } else {
+      poseHint.textContent = "姿态库不可用";
+      poseHint.classList.add("warn");
+    }
+  }
+  if (poseCb) {
+    poseCb.disabled = !poseUsable;
+    poseCb.checked = poseUsable ? (typeof loadAiAutoPosePref === "function" ? loadAiAutoPosePref() : true) : false;
+  }
+  const matchBtn = $("#btnAiMatchPoses");
+  if (matchBtn && !_aiGenerating && !_aiDescribing && !_aiMatchingPoses) {
+    matchBtn.disabled = !poseUsable;
+  }
   if (notifyMissing && missing.length) {
     uiToast(`检测到 ${missing.length} 个本地参考库目录不存在，可在「模型配置」中重新设置（不影响正常生成）`, "warn");
   }
@@ -118,8 +142,18 @@ function aiSegPhotos(i){
   const out = [];
   resolved.forEach((p, idx) => {
     if (!isValidPhoto(p)) return;
-    const v = state.mode === "ref" ? voiceBound(p.name) : null;
-    out.push({ subject: idx + 1, voice: v ? v.title : "" });
+    const isPose = typeof isPosePhotoName === "function" ? isPosePhotoName(p.name) : false;
+    const poseMeta = isPose && typeof getPosePhotoMeta === "function" ? getPosePhotoMeta(p.name) : null;
+    const v = (state.mode === "ref" && !isPose) ? voiceBound(p.name) : null;
+    out.push({
+      subject: idx + 1,
+      voice: v ? v.title : "",
+      name: p.name || "",
+      is_pose: isPose,
+      pose_code: poseMeta ? (poseMeta.code || "") : "",
+      pose_name: poseMeta ? (poseMeta.name || "") : "",
+      pose_angle: poseMeta ? (poseMeta.angle || "") : "",
+    });
   });
   return out;
 }
@@ -132,9 +166,17 @@ function aiSegPhotoHtml(i){
   }
   if (state.mode === "i2v") {
     const p = photos[0];
+    if (p.is_pose && typeof formatAiPoseTagText === "function") {
+      const tip = formatAiPoseTagTitle(1, p.name);
+      return `<span class="ai-seg-tag pose" title="${escapeHtml(tip)}">首帧：${escapeHtml(formatAiPoseTagText(1, p.name))}</span>`;
+    }
     return `<span class="ai-seg-tag ${p.voice ? "on" : ""}">首帧：&lt;Picture 1&gt;${p.voice ? " ♪ " + escapeHtml(p.voice) : ""}</span>`;
   }
   return photos.map(p => {
+    if (p.is_pose && typeof formatAiPoseTagText === "function") {
+      const tip = formatAiPoseTagTitle(p.subject, p.name);
+      return `<span class="ai-seg-tag pose" title="${escapeHtml(tip)}">${escapeHtml(formatAiPoseTagText(p.subject, p.name))}</span>`;
+    }
     const tip = `对应 <Subject ${p.subject}> · ${p.voice ? "已绑定音色：" + p.voice : "未绑定音色（AI 自动）"}`;
     return `<span class="ai-seg-tag ${p.voice ? "on" : ""}" title="${escapeHtml(tip)}">&lt;Picture ${p.subject}&gt;${p.voice ? " ♪" : ""}</span>`;
   }).join("");
@@ -209,6 +251,7 @@ function renderAiSegCards(){
       </details>
       <div class="ai-seg-acts">
         <button type="button" class="ai-ghost-btn" data-ai-desc-seg="${i}" title="根据整体描述与当前配置，让 AI 生成本段描述">✦ AI 生成描述</button>
+        ${state.mode !== "t2v" ? `<button type="button" class="ai-ghost-btn" data-ai-pose-seg="${i}" title="从本地姿态库为第 ${i} 段自动挑选并配置姿势参考图">✦ 匹配姿势</button>` : ""}
         <span class="ai-seg-result" data-ai-seg-result="${i}"></span>
         <span class="ai-seg-status" data-ai-seg-status="${i}"></span>
         <button type="button" class="ai-mini-primary" data-ai-gen-seg="${i}">${exLen ? "AI 修改本段" : "AI 生成本段"}</button>
@@ -221,6 +264,11 @@ function renderAiSegCards(){
   });
   box.querySelectorAll("[data-ai-desc-seg]").forEach(btn => {
     btn.onclick = () => runAiDescribe(parseInt(btn.dataset.aiDescSeg, 10));
+  });
+  box.querySelectorAll("[data-ai-pose-seg]").forEach(btn => {
+    btn.onclick = () => {
+      if (typeof runAiMatchPoses === "function") runAiMatchPoses(parseInt(btn.dataset.aiPoseSeg, 10));
+    };
   });
   box.querySelectorAll("[data-ai-seg-existing]").forEach(ta => {
     ta.oninput = () => {
@@ -384,6 +432,7 @@ function openAiPromptModal(){
   renderAiSegCards();
   refreshAiSegExistingFromEditor(false);
   refreshAiHints({ notifyMissing: true });
+  if (typeof refreshAiGlobalHistoryCount === "function") refreshAiGlobalHistoryCount();
   updateAiResultIndicators();
   $("#aiPromptModal").classList.add("open");
   setTimeout(() => { const inp = $("#aiInstruction"); if (inp) inp.focus(); }, 60);
@@ -436,11 +485,11 @@ function collectAiPayload(target){
 
 function setAiBusyUI(busy){
   const dis = !!busy;
-  ["#btnAiGenerate", "#btnAiRetryFailed", "#btnAiGenDescs", "#btnAiGenGlobal", "#btnAiRegenerate", "#btnAiApply"].forEach(sel => {
+  ["#btnAiGenerate", "#btnAiRetryFailed", "#btnAiMatchPoses", "#btnAiGenDescs", "#btnAiGenGlobal", "#btnAiRegenerate", "#btnAiApply"].forEach(sel => {
     const el = $(sel);
     if (el) el.disabled = dis;
   });
-  document.querySelectorAll("#aiSegList [data-ai-gen-seg], #aiSegList [data-ai-desc-seg]").forEach(b => { b.disabled = dis; });
+  document.querySelectorAll("#aiSegList [data-ai-gen-seg], #aiSegList [data-ai-desc-seg], #aiSegList [data-ai-pose-seg]").forEach(b => { b.disabled = dis; });
 }
 
 function setAiGeneratingBusy(busy, target){
@@ -461,7 +510,7 @@ function setAiGeneratingBusy(busy, target){
 }
 
 async function runAiDescribe(target){
-  if (_aiDescribing || _aiGenerating) return;
+  if (_aiDescribing || _aiGenerating || (typeof _aiMatchingPoses !== "undefined" && _aiMatchingPoses)) return;
   const payload = collectAiPayload(target);
   const hasCtx = payload.global_instruction || payload.segments.some(s => s.instruction || s.existing);
   if (!hasCtx) {
@@ -501,6 +550,9 @@ async function runAiDescribe(target){
   }
   _aiDescribing = true;
   setAiBusyUI(true);
+  if (target !== "global" && payload.global_instruction && typeof recordAiGlobalHistory === "function") {
+    recordAiGlobalHistory(payload.global_instruction, "used");
+  }
   const st = $("#aiStatus");
   if (st) st.textContent = target === "global"
     ? "AI 正在生成整体描述，请稍候…"
@@ -524,6 +576,7 @@ async function runAiDescribe(target){
       const text = d ? String(d.text || "").trim() : "";
       if (!text) { uiToast("未获取到有效的整体描述", "warn"); return; }
       $("#aiInstruction").value = text;
+      if (typeof recordAiGlobalHistory === "function") recordAiGlobalHistory(text, "ai");
       if (st) st.textContent = `整体描述已生成 · ${data.model || ""}`;
       uiToast("整体描述已生成，可继续编辑", "ok");
       return;
@@ -687,8 +740,8 @@ async function runAiGenerateBatch(payload, targetIndices){
 }
 
 async function runAiGenerate(target){
-  if (_aiGenerating || _aiDescribing) return;
-  const payload = collectAiPayload(target);
+  if (_aiGenerating || _aiDescribing || (typeof _aiMatchingPoses !== "undefined" && _aiMatchingPoses)) return;
+  let payload = collectAiPayload(target);
   if (!payload.global_instruction) {
     if (target === "all") {
       if (!payload.segments.some(s => s.instruction || s.existing)) {
@@ -701,6 +754,21 @@ async function runAiGenerate(target){
         uiToast(`请填写第 ${target} 段的描述，或展开填写现有提示词`, "warn");
         return;
       }
+    }
+  }
+  if (payload.global_instruction && typeof recordAiGlobalHistory === "function") {
+    recordAiGlobalHistory(payload.global_instruction, "used");
+  }
+  // 若勾选「自动匹配姿势库参考图」，先为尚未配置姿势图的目标分段自动挑选对应姿势参考图
+  const autoPoseCb = $("#aiUsePoseLib");
+  if (autoPoseCb && autoPoseCb.checked && !autoPoseCb.disabled && state.mode !== "t2v" && typeof runAiMatchPoses === "function") {
+    const wantSegs = target === "all" ? payload.segments.map(s => s.index) : [parseInt(target, 10)];
+    const missingPoseSegs = wantSegs.filter(idx => Number.isFinite(idx) && typeof segHasPosePhoto === "function" && !segHasPosePhoto(idx));
+    if (missingPoseSegs.length) {
+      const mRes = await runAiMatchPoses(missingPoseSegs, { silent: true });
+      if (mRes === "aborted" || !$("#aiPromptModal").classList.contains("open")) return;
+      // 重新采集已更新的分段参考图配置
+      payload = collectAiPayload(target);
     }
   }
   if (target === "all" && payload.segments.length > AI_BATCH_THRESHOLD) {

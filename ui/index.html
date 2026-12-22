@@ -729,12 +729,22 @@
             </label>
             <button type="button" class="ai-ref-link" id="aiRefLibHint" title="点击打开模型配置修改参考库目录">未配置</button>
           </div>
+          <div class="ai-sum-item ai-sum-ref-wrap">
+            <label class="ai-sum-check" title="开启后生成提示词前会自动从本地姿态库为未配置姿势图的分段挑选对应姿势参考图，并在提示词中说明姿势参考">
+              <input type="checkbox" id="aiUsePoseLib" checked>
+              <span>自动匹配姿势库参考图</span>
+            </label>
+            <span class="ai-sum-val" id="aiPoseLibHint">检测中…</span>
+          </div>
         </div>
 
         <section class="ai-section">
           <div class="ai-sec-head">
             <div class="ai-sec-title"><span class="ai-step">1</span><span>整体描述</span><span class="ai-sec-sub">风格、光线、人物关系、氛围（可选）</span></div>
-            <button type="button" class="ai-ghost-btn" id="btnAiGenGlobal" title="根据分段描述/现有提示词与当前配置，让 AI 生成或优化整体描述">✦ AI 生成整体描述</button>
+            <div class="ai-sec-acts">
+              <button type="button" class="ai-ghost-btn" id="btnAiGlobalHistory" title="查看、复用或管理整体描述历史记录">历史记录<span id="aiGlobalHistCount"></span></button>
+              <button type="button" class="ai-ghost-btn" id="btnAiGenGlobal" title="根据分段描述/现有提示词与当前配置，让 AI 生成或优化整体描述">✦ AI 生成整体描述</button>
+            </div>
           </div>
           <textarea id="aiInstruction" class="ai-input" spellcheck="false" placeholder="例如：整体风格温柔写实，暖色傍晚光线，镜头缓慢推近；两个人在阳光咖啡馆对话…"></textarea>
         </section>
@@ -742,7 +752,10 @@
         <section class="ai-section ai-sec-grow">
           <div class="ai-sec-head">
             <div class="ai-sec-title"><span class="ai-step">2</span><span>分段配置</span><span class="ai-sec-sub">自动带入各段参考图、音色、时长与衔接方式</span></div>
-            <button type="button" class="ai-ghost-btn" id="btnAiGenDescs" title="根据整体描述和当前分段配置，让 AI 生成各段描述">✦ AI 生成全部分段描述</button>
+            <div class="ai-sec-acts">
+              <button type="button" class="ai-ghost-btn" id="btnAiMatchPoses" title="根据整体描述与各段描述，自动从本地姿态库为每个分段挑选并配置对应姿势参考图">✦ AI 匹配姿势参考图</button>
+              <button type="button" class="ai-ghost-btn" id="btnAiGenDescs" title="根据整体描述和当前分段配置，让 AI 生成各段描述">✦ AI 生成全部分段描述</button>
+            </div>
           </div>
           <div id="aiSegList" class="ai-seg-list"></div>
         </section>
@@ -774,6 +787,24 @@
         <button type="button" class="btn gray small" id="btnAiRegenerate">重新生成</button>
         <button type="button" class="btn primary small" id="btnAiApply">应用到提示词</button>
       </div>
+    </div>
+  </div>
+</div>
+
+<!-- 整体描述历史记录 -->
+<div class="modal-mask top-z" id="aiGlobalHistoryModal">
+  <div class="modal ai-gh-modal">
+    <div class="modal-head">
+      <h4 class="ai-head-title"><span>整体描述历史记录</span><span class="ai-model-chip" id="aiGhCount"></span></h4>
+      <button class="link-btn" id="btnAiGhClose">关闭</button>
+    </div>
+    <div class="modal-body ai-gh-body">
+      <div class="ai-gh-bar">
+        <input type="text" id="aiGhSearch" class="ai-cfg-input ai-gh-search" spellcheck="false" placeholder="搜索历史整体描述或名称…">
+        <button type="button" class="btn primary small" id="btnAiGhSaveCur">保存当前描述</button>
+        <button type="button" class="btn gray small" id="btnAiGhClear">清空历史</button>
+      </div>
+      <div id="aiGhList" class="ai-gh-list"></div>
     </div>
   </div>
 </div>
@@ -878,6 +909,8 @@
 <script src="/static/js/voice-ref.js"></script>
 <script src="/static/js/photo-preview.js"></script>
 <script src="/static/js/ai-prompt.js"></script>
+<script src="/static/js/ai-poselib.js"></script>
+<script src="/static/js/ai-global-history.js"></script>
 <script src="/static/js/render.js"></script>
 <script src="/static/js/history.js"></script>
 <script src="/static/js/main.js"></script>
