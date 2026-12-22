@@ -368,7 +368,10 @@ def _append_segment_detail(lines, s, mode):
                         "仅参考人体姿势、肢体位置与机位角度，严禁沿用线条画风/人偶外观/白底，也不要作为独立人物角色 <Subject>）"
                     )
                 elif p.get("voice"):
-                    parts.append(f"<Picture {subj}> / <Subject {subj}>（已绑定音色：{p['voice']}，说话人用 (S{subj})）")
+                    parts.append(
+                        f"<Picture {subj}> / <Subject {subj}>（已绑定音色：{p['voice']}，说话人用 (S{subj})；"
+                        "音色参考块由程序在渲染时自动注入，正文不要写 <Audio> 标签）"
+                    )
                 else:
                     parts.append(f"<Picture {subj}> / <Subject {subj}>（未绑定音色，AI 自动音色）")
             lines.append("- 本段参考图：" + "；".join(parts))
@@ -476,12 +479,31 @@ def _normalize_photos(raw):
                 }
             photos.append({
                 "subject": subj,
-                "voice": as_text(p.get("voice") or "").strip()[:80],
+                "voice": "" if pose else as_text(p.get("voice") or "").strip()[:80],
                 "name": name,
                 "pose": pose,
             })
     photos.sort(key=lambda x: x["subject"])
     return photos
+
+
+def _collect_voice_refs(mode, segs, target="all"):
+    """返回本次生成涉及的各分段绑定音色（渲染时会由程序自动注入 Audio 定义块）。"""
+    if mode != "ref":
+        return []
+    out = []
+    for s in segs:
+        if target not in ("all", s["index"]):
+            continue
+        for p in s.get("photos") or []:
+            if not isinstance(p, dict) or p.get("pose") or not p.get("voice"):
+                continue
+            out.append({
+                "segment": s["index"],
+                "subject": p["subject"],
+                "voice": p["voice"],
+            })
+    return out
 
 
 def _parse_segments(data):
@@ -1066,6 +1088,7 @@ def generate_ai_prompt(data):
         "truncated": truncated,
         "warnings": warnings,
         "ref_used": {"sources": ref_info["sources"], "chars": ref_info["chars"]},
+        "voice_refs": _collect_voice_refs(mode, segs, target),
     }
 
 

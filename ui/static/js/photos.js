@@ -103,6 +103,7 @@ function refreshPhotoUI(){
   if ($("#segPhotoModal").classList.contains("open")) renderSegPhotoPool();
   if ($("#catModal").classList.contains("open")) renderCatModalList();
   if ($("#catAddImgModal").classList.contains("open")) renderCatAddGrid();
+  if ($("#photoPreviewModal") && $("#photoPreviewModal").classList.contains("open") && typeof renderPhotoPreviewInfo === "function") renderPhotoPreviewInfo();
 }
 
 function renderSelected(){
@@ -392,7 +393,11 @@ function renderPhotoGrid(){
   box.innerHTML = list.slice(0, 12).map(u => {
     const idx = photoIndex(u.path);
     const cats = uploadCatsOf(u);
-    const catTag = cats.length ? `<span class="cat-tag">${escapeHtml(cats[0])}${cats.length > 1 ? "+" + (cats.length - 1) : ""}</span>` : "";
+    const isPose = typeof isPosePhotoName === "function" && isPosePhotoName(u.name);
+    const tagParts = [];
+    if (isPose && !cats.includes("姿势")) tagParts.push("姿势图");
+    if (cats.length) tagParts.push(cats[0] + (cats.length > 1 ? "+" + (cats.length - 1) : ""));
+    const catTag = tagParts.length ? `<span class="cat-tag${isPose ? " pose-tag" : ""}" title="${isPose ? "姿势参考图：仅参考姿势与机位" : ""}">${escapeHtml(tagParts.join(" · "))}</span>` : "";
     return `<div class="photo-item ${idx >= 0 ? "on" : ""}" data-path="${escapeHtml(u.path)}" data-url="${u.url}" data-name="${escapeHtml(u.name)}" data-short="${escapeHtml(shortName(u.name))}" title="${escapeHtml(u.name)}${cats.length ? " · " + escapeHtml(cats.join(" / ")) : ""} · ${u.mtime}（点击${state.mode === "ref" ? "加入/移出参考" : "设为当前图"}）">
       <img src="${imgSrc(u)}" loading="lazy">
       ${idx >= 0 ? `<span class="num">${idx + 1}</span>` : ""}

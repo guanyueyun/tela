@@ -64,6 +64,7 @@ def handle_post_upload(handler, path, parsed, qs, body):
         "mtime_ms": int(st.st_mtime * 1000),
         "size_kb": round(st.st_size / 1024, 1),
         "cats": [],
+        "pose": False,
     })
 
 
@@ -103,6 +104,8 @@ def handle_post_uploads_delete(handler, path, parsed, qs, body):
                 meta = load_uploads_meta()
                 for name in deleted:
                     meta["assign"].pop(name, None)
+                if meta.get("pose"):
+                    meta["pose"] = [x for x in meta["pose"] if x not in deleted]
                 save_uploads_meta(meta)
             unbind_images(deleted)
     umeta = load_uploads_meta()
@@ -183,6 +186,39 @@ def handle_post_uploads_categories_assign(handler, path, parsed, qs, body):
     handler.send_json({"ok": True, "changed": changed, "categories": meta["categories"], "pinned": meta["pinned"], "uploads": list_uploads()})
 
 
+def handle_post_uploads_pose(handler, path, parsed, qs, body):
+    """POST /api/uploads/pose  手动设置/取消图片的「姿势参考图」标记"""
+    data = handler.read_json_dict(body)
+    if data is None:
+        return
+    names = data.get("names") if isinstance(data.get("names"), list) else [data.get("name") or ""]
+    pose_on = bool(data.get("pose", True))
+    with UPLOADS_META_LOCK:
+        meta = load_uploads_meta()
+        cur = list(meta.get("pose") or [])
+        changed = 0
+        for raw in names:
+            name = os.path.basename(as_text(raw).strip())
+            if not name or not (UPLOAD_DIR / name).is_file():
+                continue
+            if pose_on:
+                if name not in cur:
+                    cur.append(name)
+                    changed += 1
+            elif name in cur:
+                cur = [x for x in cur if x != name]
+                changed += 1
+        meta["pose"] = cur
+        save_uploads_meta(meta)
+    handler.send_json({
+        "ok": True,
+        "changed": changed,
+        "categories": meta["categories"],
+        "pinned": meta["pinned"],
+        "uploads": list_uploads(),
+    })
+
+
 def handle_post_uploads_replace(handler, path, parsed, qs, body):
     """POST /api/uploads/replace"""
     raw_name = os.path.basename(as_text((qs.get("name") or [""])[0]).strip())
@@ -246,6 +282,7 @@ POST_ROUTES = {
     "/api/uploads/delete": handle_post_uploads_delete,
     "/api/uploads/categories": handle_post_uploads_categories,
     "/api/uploads/categories/assign": handle_post_uploads_categories_assign,
+    "/api/uploads/pose": handle_post_uploads_pose,
     "/api/uploads/replace": handle_post_uploads_replace,
 }
 GET_PREFIX_ROUTES = []

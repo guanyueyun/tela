@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """参考图片上传目录与分类元数据。"""
 import json
+import os
 import threading
 import time
 import urllib.parse
@@ -40,7 +41,13 @@ def load_uploads_meta():
             vs = [x for x in dict.fromkeys(as_text(x).strip() for x in v if as_text(x).strip()) if x in cats]
             if vs:
                 assign[as_text(k)] = vs
-        return {"categories": cats, "pinned": pinned, "assign": assign}
+        raw_pose = data.get("pose") if isinstance(data.get("pose"), list) else []
+        pose = []
+        for x in raw_pose:
+            n = os.path.basename(as_text(x).strip())
+            if n and n not in pose:
+                pose.append(n)
+        return {"categories": cats, "pinned": pinned, "assign": assign, "pose": pose}
 
 
 def save_uploads_meta(meta):
@@ -53,6 +60,7 @@ def save_uploads_meta(meta):
 def list_uploads():
     meta = load_uploads_meta()
     assign = meta["assign"]
+    pose_set = set(meta.get("pose") or [])
     entries = []
     for p in UPLOAD_DIR.iterdir():
         try:
@@ -73,6 +81,7 @@ def list_uploads():
             "mtime_ms": int(st.st_mtime * 1000),
             "size_kb": round(st.st_size / 1024, 1),
             "cats": assign.get(p.name, []),
+            "pose": p.name in pose_set,
         })
     return items
 
@@ -80,6 +89,7 @@ def list_uploads():
 # ---------- JSON 导入：参考图 + 提示词（支持每段单独指定参考图） ----------
 def upload_item(p):
     st = p.stat()
+    meta = load_uploads_meta()
     return {
         "name": p.name,
         "path": str(p),
@@ -87,5 +97,6 @@ def upload_item(p):
         "mtime": time.strftime("%Y-%m-%d %H:%M", time.localtime(st.st_mtime)),
         "mtime_ms": int(st.st_mtime * 1000),
         "size_kb": round(st.st_size / 1024, 1),
-        "cats": load_uploads_meta()["assign"].get(p.name, []),
+        "cats": meta["assign"].get(p.name, []),
+        "pose": p.name in set(meta.get("pose") or []),
     }

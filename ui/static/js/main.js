@@ -27,6 +27,10 @@ async function init(){
   $("#btnPromptSave").onclick = () => savePrompt(false);
   $("#btnPromptSaveAs").onclick = () => savePrompt(true);
   $("#btnPromptDelete").onclick = deletePrompt;
+  const btnPromptNew = $("#btnPromptNew");
+  if (btnPromptNew) btnPromptNew.onclick = newPromptEntry;
+  const btnPromptReset = $("#btnPromptReset");
+  if (btnPromptReset) btnPromptReset.onclick = resetPromptEditor;
   $("#prompt").addEventListener("input", () => { $("#prompt").dataset.auto = "0"; });
 
   // 导入提示词（单段 / 多段）

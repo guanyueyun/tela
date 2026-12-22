@@ -5,6 +5,7 @@ let _samToastTimer = null;
 
 function isPoseRefPhoto(p){
   if (!isValidPhoto(p)) return false;
+  if (typeof isPosePhotoName === "function") return isPosePhotoName(p.name);
   if (/^pose_/i.test(p.name || "")) return true;
   const u = (state.uploads || []).find(x => x.path === p.path || x.name === p.name);
   return u ? uploadCatsOf(u).includes("姿势") : false;
@@ -228,6 +229,21 @@ function renderSegApplyMainModal(){
     modeDesc.textContent = st.mode === "prepend"
       ? "前置插入：把勾选的主参考图按顺序插到每个分段已有图的最前面（适合各段目前只选了姿势图时），超过上限将截断。"
       : "按位置替换：把勾选的主参考图替换到分段的指定位置（<Picture N>），保留各段其他位置原有参考图（如姿势图）。";
+  }
+  const voiceNoteEl = $("#samVoiceNote");
+  if (voiceNoteEl) {
+    const voiced = (st.rows || [])
+      .filter(r => r.checked && isValidPhoto(state.photos[r.mainIdx]))
+      .map(r => ({ r, v: typeof voiceBound === "function" ? voiceBound(state.photos[r.mainIdx].name) : null }))
+      .filter(x => x.v);
+    if (voiced.length) {
+      voiceNoteEl.style.display = "block";
+      voiceNoteEl.textContent = "♪ " + voiced.map(x => `主参考图 ${x.r.mainIdx + 1} 已绑定音色「${x.v.title}」`).join("、")
+        + "：套用到分段后，这些分段会共用同一音色（音色绑定跟随图片文件，无需重复绑定；之后更换或解除该图音色会同步影响这些分段）。";
+    } else {
+      voiceNoteEl.style.display = "none";
+      voiceNoteEl.textContent = "";
+    }
   }
 
   const targetSegs = samTargetSegList();
@@ -453,5 +469,6 @@ function applySegApplyMainModal(){
   closeSegApplyMainModal();
   renderChainPrompts();
   if (state.segPick) renderSegPhotoPool();
-  showSegBulkToast(`✓ 已更新 ${segCount} 个分段（${summary}）`);
+  const voicedCnt = activeRows.filter(r => typeof voiceBound === "function" && voiceBound(state.photos[r.mainIdx].name)).length;
+  showSegBulkToast(`✓ 已更新 ${segCount} 个分段（${summary}）` + (voicedCnt ? " · 已绑定音色随之共用" : ""));
 }

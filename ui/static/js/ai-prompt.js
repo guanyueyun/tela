@@ -3,6 +3,7 @@ const AI_BATCH_THRESHOLD = 4;
 const AI_BATCH_CONCURRENCY = 3;
 let _aiGenerating = false;
 let _aiDescribing = false;
+let _aiPreparing = false;
 let _aiStatusInfo = null;
 let _aiResultTarget = "all";
 let _aiResultCache = {};
@@ -116,11 +117,16 @@ async function refreshAiHints(opts){
   if (state.mode === "ref") {
     if (!valid.length) photoTxt = "未选择（按通用结构生成）";
     else {
-      const bound = valid.map((p, i) => ({ i: i + 1, v: voiceBound(p.name) })).filter(x => x.v);
+      const bound = valid.map((p, i) => ({ i: i + 1, v: voiceBound(p.name), pose: isPosePhotoName(p.name) })).filter(x => x.v && !x.pose);
       photoTxt = `已选 ${valid.length} 张` + (bound.length ? ` · ${bound.length} 张已绑定音色` : "");
     }
   } else if (state.mode === "i2v") {
-    photoTxt = valid.length ? "已选首帧图（<Picture 1>）" : "未选择首帧图";
+    if (!valid.length) {
+      photoTxt = "未选择首帧图";
+    } else {
+      const fv = voiceBound(valid[0].name);
+      photoTxt = "已选首帧图（<Picture 1>）" + (fv ? " · 首帧模式不引用绑定音色" : "");
+    }
   }
   const ph = $("#aiPhotoHint");
   if (ph) {
@@ -182,6 +188,10 @@ async function refreshAiHints(opts){
   if (notifyMissing && missing.length) {
     uiToast(`检测到 ${missing.length} 个本地参考库目录不存在，可在「模型配置」中重新设置（不影响正常生成）`, "warn");
   }
+  // 状态加载完成后刷新分段卡片上的姿势/音色提示（保留已填写的描述与现有提示词）
+  if ($("#aiPromptModal") && $("#aiPromptModal").classList.contains("open") && $("#aiSegList") && $("#aiSegList").children.length) {
+    renderAiSegCards();
+  }
 }
 
 function aiExistingPromptOf(i){
@@ -215,11 +225,20 @@ function aiSegPhotos(i){
   return out;
 }
 
+function aiAutoPoseTagHtml(photos){
+  if (state.mode === "t2v") return "";
+  if ((photos || []).some(p => p.is_pose)) return "";
+  if (typeof loadAiAutoPosePref !== "function" || !loadAiAutoPosePref()) return "";
+  if (!_aiStatusInfo || !_aiStatusInfo.poselib_status || !_aiStatusInfo.poselib_status.available) return "";
+  return `<span class="ai-seg-tag auto-pose" title="生成提示词前会先从本地姿态库为本段自动挑选姿势参考图；若未匹配成功会先询问是否继续">将自动匹配姿势</span>`;
+}
+
 function aiSegPhotoHtml(i){
   if (state.mode === "t2v") return `<span class="ai-seg-tag">无需参考图</span>`;
   const photos = aiSegPhotos(i);
+  const autoPoseTag = aiAutoPoseTagHtml(photos);
   if (!photos.length) {
-    return `<span class="ai-seg-tag warn">未选择${state.mode === "i2v" ? "首帧图" : "参考图"}（按通用结构生成）</span>`;
+    return `<span class="ai-seg-tag warn">未选择${state.mode === "i2v" ? "首帧图" : "参考图"}（按通用结构生成）</span>${autoPoseTag}`;
   }
   if (state.mode === "i2v") {
     const p = photos[0];
@@ -227,7 +246,8 @@ function aiSegPhotoHtml(i){
       const tip = formatAiPoseTagTitle(1, p.name);
       return `<span class="ai-seg-tag pose" title="${escapeHtml(tip)}">首帧：${escapeHtml(formatAiPoseTagText(1, p.name))}</span>`;
     }
-    return `<span class="ai-seg-tag ${p.voice ? "on" : ""}">首帧：&lt;Picture 1&gt;${p.voice ? " ♪ " + escapeHtml(p.voice) : ""}</span>`;
+    const fv = voiceBound(p.name);
+    return `<span class="ai-seg-tag" title="${fv ? "已绑定音色：" + escapeHtml(fv.title) + "（首帧图模式不引用参考音色）" : "首帧图模式"}">首帧：&lt;Picture 1&gt;${fv ? " · 已绑定音色（首帧模式不引用）" : ""}</span>${autoPoseTag}`;
   }
   return photos.map(p => {
     if (p.is_pose && typeof formatAiPoseTagText === "function") {
@@ -236,7 +256,7 @@ function aiSegPhotoHtml(i){
     }
     const tip = `对应 <Subject ${p.subject}> · ${p.voice ? "已绑定音色：" + p.voice : "未绑定音色（AI 自动）"}`;
     return `<span class="ai-seg-tag ${p.voice ? "on" : ""}" title="${escapeHtml(tip)}">&lt;Picture ${p.subject}&gt;${p.voice ? " ♪" : ""}</span>`;
-  }).join("");
+  }).join("") + autoPoseTag;
 }
 
 function applyAiSegExMeta(ta, len){
@@ -351,6 +371,24 @@ function syncAiResultEdit(){
   if (r && ta) r.text = ta.value || "";
 }
 
+function aiVoiceNoteHtml(r){
+  const vrefs = Array.isArray(r && r.voice_refs) ? r.voice_refs : [];
+  if (!vrefs.length) return "";
+  const bySeg = {};
+  vrefs.forEach(v => {
+    const seg = parseInt(v.segment, 10) || 1;
+    (bySeg[seg] = bySeg[seg] || []).push(v);
+  });
+  const segKeys = Object.keys(bySeg).map(Number).sort((a, b) => a - b);
+  const multi = segKeys.length > 1;
+  const parts = segKeys.map(seg => {
+    const items = bySeg[seg].map(v => `&lt;Subject ${escapeHtml(v.subject)}&gt;「${escapeHtml(v.voice)}」`).join("、");
+    return multi ? `第 ${seg} 段 ${items}` : items;
+  });
+  return `<div class="ai-voice-note"><span class="ai-voice-main">♪ 参考音色：${parts.join("；")}</span>`
+    + `<span class="ai-voice-sub">渲染时由程序按每段实际参考图自动注入 &lt;Audio N&gt; 音色定义块，生成文本中不显示属正常现象。</span></div>`;
+}
+
 function renderAiValidationBox(r){
   const box = $("#aiValidationBox");
   if (!box) return;
@@ -361,12 +399,18 @@ function renderAiValidationBox(r){
   const refHtml = sources.length
     ? `<span class="ai-ref-badge" title="${escapeHtml(sources.join("、"))}">已参考：${escapeHtml(sources.slice(0, 3).join("、"))}${sources.length > 3 ? ` 等 ${sources.length} 项` : ""}</span>`
     : "";
+  const poseWarn = warns.some(w => /姿势参考图|姿势\/机位/.test(w));
+  const poseActHtml = poseWarn
+    ? `<button type="button" class="ai-val-act" id="btnAiRetryPose" title="重新生成一次，让 AI 在提示词中明确引用姿势参考图">重新生成一次</button>`
+    : "";
   box.className = "ai-val-box " + (warns.length ? "warn" : "ok");
   const badge = warns.length ? `⚠ H3 规范提醒（${warns.length} 项）` : "✓ H3 规范校验通过";
   const listHtml = warns.length
     ? `<ul class="ai-val-list">${warns.map(w => `<li>${escapeHtml(w)}</li>`).join("")}</ul>`
     : "";
-  box.innerHTML = `<div class="ai-val-head"><span class="ai-val-badge">${badge}</span>${refHtml}</div>${listHtml}`;
+  box.innerHTML = `<div class="ai-val-head"><span class="ai-val-badge">${badge}</span><span class="ai-val-head-right">${poseActHtml}${refHtml}</span></div>${listHtml}${aiVoiceNoteHtml(r)}`;
+  const retryPose = box.querySelector("#btnAiRetryPose");
+  if (retryPose) retryPose.onclick = () => { if (!_aiGenerating && !_aiDescribing) runAiGenerate(_aiResultTarget || "all"); };
   box.hidden = false;
 }
 
@@ -413,6 +457,8 @@ function buildCombinedAiResult(segs, modelName){
   const warnSeen = new Set();
   const sources = [];
   const srcSeen = new Set();
+  const voiceRefs = [];
+  const voiceSeen = new Set();
   let refChars = 0;
   for (const s of segs) {
     const r = _aiResultCache[String(s.index)];
@@ -425,6 +471,10 @@ function buildCombinedAiResult(segs, modelName){
     for (const src of (Array.isArray(ru.sources) ? ru.sources : [])) {
       if (!srcSeen.has(src)) { srcSeen.add(src); sources.push(src); }
     }
+    for (const v of (Array.isArray(r.voice_refs) ? r.voice_refs : [])) {
+      const vk = `${v.segment}|${v.subject}|${v.voice}`;
+      if (!voiceSeen.has(vk)) { voiceSeen.add(vk); voiceRefs.push(v); }
+    }
     if (Number.isFinite(ru.chars)) refChars = Math.max(refChars, ru.chars);
   }
   const combined = {
@@ -433,6 +483,7 @@ function buildCombinedAiResult(segs, modelName){
     model: modelName || "",
     warnings,
     ref_used: { sources, chars: refChars },
+    voice_refs: voiceRefs,
     applied: false,
   };
   _aiResultCache["all"] = combined;
@@ -504,6 +555,67 @@ function closeAiPromptModal(){
   if (m) m.classList.remove("open");
 }
 
+async function resetAiPromptModal(){
+  if (_aiGenerating || _aiDescribing || _aiPreparing || (typeof _aiMatchingPoses !== "undefined" && _aiMatchingPoses)) {
+    uiToast("AI 正在处理中，请稍候或先取消后再重置", "warn");
+    return;
+  }
+  const ok = await uiConfirm({
+    title: "重置 AI 生成提示词",
+    desc: "将清空整体描述、各分段描述与已生成结果，风格规范与选项恢复默认，段数恢复为当前设置。",
+    note: "只影响当前 AI 生成提示词弹窗，不会修改主界面的提示词编辑器内容；各段「现有提示词」会重新读取主界面当前提示词。",
+    tone: "warn",
+    danger: false,
+    okText: "确认重置",
+    cancelText: "取消",
+  });
+  if (!ok) return;
+
+  const instr = $("#aiInstruction");
+  if (instr) instr.value = "";
+  const segCount = $("#aiSegCount");
+  if (segCount) segCount.value = currentChainSegs();
+  const preset = $("#aiStylePreset");
+  if (preset) preset.value = "standard";
+
+  // 清空弹窗内的分段描述与现有提示词编辑，使「现有提示词」重新从主界面编辑器读取
+  document.querySelectorAll("#aiSegList [data-ai-seg-desc]").forEach(ta => { ta.value = ""; });
+  document.querySelectorAll("#aiSegList [data-ai-seg-existing]").forEach(ta => {
+    ta.value = "";
+    delete ta.dataset.dirty;
+  });
+  Object.keys(_aiSegDescCache).forEach(k => delete _aiSegDescCache[k]);
+  Object.keys(_aiSegExistingCache).forEach(k => delete _aiSegExistingCache[k]);
+  Object.keys(_aiSegExistingDirty).forEach(k => delete _aiSegExistingDirty[k]);
+
+  // 清空生成结果缓存并回到配置视图
+  _aiResultCache = {};
+  _aiResultTarget = "all";
+  _aiLastResultKey = "";
+  _aiFailedSegs = [];
+  _aiCacheMode = state.mode;
+  const resTa = $("#aiResult");
+  if (resTa) resTa.value = "";
+  renderAiValidationBox(null);
+  showAiResultView(false);
+  renderAiSegCards();
+  refreshAiSegExistingFromEditor(true);
+
+  // 选项恢复默认
+  const refCb = $("#aiUseRefLib");
+  if (refCb && !refCb.disabled) { refCb.checked = true; saveAiUseRefPref(true); }
+  const poseCb = $("#aiUsePoseLib");
+  if (poseCb && !poseCb.disabled) {
+    poseCb.checked = true;
+    if (typeof saveAiAutoPosePref === "function") saveAiAutoPosePref(true);
+  }
+  refreshAiHints();
+  updateAiResultIndicators();
+  const st = $("#aiStatus");
+  if (st) st.textContent = "已重置当前 AI 生成提示词配置";
+  uiToast("已重置 AI 生成提示词界面", "ok");
+}
+
 function readAiSegments(){
   const box = $("#aiSegList");
   let n = parseInt($("#aiSegCount").value, 10);
@@ -542,7 +654,7 @@ function collectAiPayload(target){
 
 function setAiBusyUI(busy){
   const dis = !!busy;
-  ["#btnAiGenerate", "#btnAiRetryFailed", "#btnAiMatchPoses", "#btnAiGenDescs", "#btnAiGenGlobal", "#btnAiRegenerate", "#btnAiApply"].forEach(sel => {
+  ["#btnAiGenerate", "#btnAiRetryFailed", "#btnAiMatchPoses", "#btnAiGenDescs", "#btnAiGenGlobal", "#btnAiRegenerate", "#btnAiApply", "#btnAiReset"].forEach(sel => {
     const el = $(sel);
     if (el) el.disabled = dis;
   });
@@ -567,7 +679,7 @@ function setAiGeneratingBusy(busy, target){
 }
 
 async function runAiDescribe(target){
-  if (_aiDescribing || _aiGenerating || (typeof _aiMatchingPoses !== "undefined" && _aiMatchingPoses)) return;
+  if (_aiDescribing || _aiGenerating || _aiPreparing || (typeof _aiMatchingPoses !== "undefined" && _aiMatchingPoses)) return;
   const payload = collectAiPayload(target);
   const hasCtx = payload.global_instruction || payload.segments.some(s => s.instruction || s.existing);
   if (!hasCtx) {
@@ -715,6 +827,7 @@ async function runAiGenerateBatch(payload, targetIndices){
           model: data.model || "",
           warnings: Array.isArray(data.warnings) ? data.warnings : [],
           ref_used: data.ref_used || { sources: [], chars: 0 },
+          voice_refs: (Array.isArray(data.voice_refs) ? data.voice_refs : []).filter(v => parseInt(v.segment, 10) === segIdx),
           applied: false,
         };
         if (data.model) lastModel = data.model;
@@ -797,7 +910,7 @@ async function runAiGenerateBatch(payload, targetIndices){
 }
 
 async function runAiGenerate(target){
-  if (_aiGenerating || _aiDescribing || (typeof _aiMatchingPoses !== "undefined" && _aiMatchingPoses)) return;
+  if (_aiGenerating || _aiDescribing || _aiPreparing || (typeof _aiMatchingPoses !== "undefined" && _aiMatchingPoses)) return;
   let payload = collectAiPayload(target);
   if (!payload.global_instruction) {
     if (target === "all") {
@@ -822,8 +935,39 @@ async function runAiGenerate(target){
     const wantSegs = target === "all" ? payload.segments.map(s => s.index) : [parseInt(target, 10)];
     const missingPoseSegs = wantSegs.filter(idx => Number.isFinite(idx) && typeof segHasPosePhoto === "function" && !segHasPosePhoto(idx));
     if (missingPoseSegs.length) {
-      const mRes = await runAiMatchPoses(missingPoseSegs, { silent: true });
-      if (mRes === "aborted" || !$("#aiPromptModal").classList.contains("open")) return;
+      _aiPreparing = true;
+      let abortPrepare = false;
+      try {
+        const mRes = await runAiMatchPoses(missingPoseSegs, { silent: true });
+        if (mRes === "aborted" || !$("#aiPromptModal").classList.contains("open")) return;
+        const requested = missingPoseSegs.length;
+        const matched = (mRes && typeof mRes === "object") ? (parseInt(mRes.matched, 10) || 0) : (mRes ? requested : 0);
+        const err = (mRes && typeof mRes === "object" && mRes.error) ? mRes.error : "";
+        const stillMissing = missingPoseSegs.filter(idx => typeof segHasPosePhoto !== "function" || !segHasPosePhoto(idx));
+        if (stillMissing.length) {
+          const ok = await uiConfirm({
+            title: "姿势参考图未完全匹配",
+            desc: `已开启「自动匹配姿势库参考图」，但第 ${stillMissing.join("、")} 段未能匹配到姿势参考图`
+              + (err ? `（${err}）` : "") + "。\n继续生成时这些分段将按普通参考图生成，不包含姿势参考内容。",
+            note: "可先取消并点击「✦ 匹配姿势」重试，或取消勾选「自动匹配姿势库参考图」后再生成。",
+            tone: "warn",
+            danger: false,
+            okText: "仍然继续生成",
+            cancelText: "取消",
+          });
+          if (!ok) {
+            abortPrepare = true;
+            const st = $("#aiStatus");
+            if (st) st.textContent = "已取消生成（姿势参考图未匹配）";
+          }
+        } else if (matched > 0) {
+          uiToast(`已自动为 ${matched} 个分段匹配姿势参考图`, "ok");
+        }
+        if (!$("#aiPromptModal").classList.contains("open")) abortPrepare = true;
+      } finally {
+        _aiPreparing = false;
+      }
+      if (abortPrepare) return;
       // 重新采集已更新的分段参考图配置
       payload = collectAiPayload(target);
     }
@@ -863,6 +1007,7 @@ async function runAiGenerate(target){
       model: data.model || "",
       warnings: Array.isArray(data.warnings) ? data.warnings : [],
       ref_used: data.ref_used || { sources: [], chars: 0 },
+      voice_refs: Array.isArray(data.voice_refs) ? data.voice_refs : [],
       applied: false,
     };
     if (target !== "all") {
@@ -957,7 +1102,8 @@ function applyAiPromptResult(){
     refreshAiSegExistingFromEditor(true);
     updateAiResultIndicators();
     closeAiPromptModal();
-    uiToast(`已应用到提示词（${segs.length} 段）`, "ok");
+    const vc = (Array.isArray((_aiResultCache["all"] || {}).voice_refs) ? _aiResultCache["all"].voice_refs.length : 0);
+    uiToast(`已应用到提示词（${segs.length} 段）` + (vc ? "，参考音色将在渲染时自动注入" : ""), "ok");
     return;
   }
   const k = parseInt(target, 10);
@@ -981,7 +1127,8 @@ function applyAiPromptResult(){
   if (cs) cs.textContent = `已应用到第 ${k} 段`;
   // 单段应用后不关闭弹框，回到配置视图继续编辑其他段
   showAiResultView(false);
-  uiToast(`已应用到第 ${k} 段提示词，可继续编辑其他段`, "ok");
+  const vcSeg = (Array.isArray((_aiResultCache[key] || {}).voice_refs) ? _aiResultCache[key].voice_refs.length : 0);
+  uiToast(`已应用到第 ${k} 段提示词，可继续编辑其他段` + (vcSeg ? "（参考音色渲染时自动注入）" : ""), "ok");
 }
 
 async function copyAiPromptResult(){
@@ -1298,6 +1445,8 @@ function initAiPrompt(){
   const modal = $("#aiPromptModal");
   if (!modal) return;
   $("#btnAiClose").onclick = closeAiPromptModal;
+  const resetBtn = $("#btnAiReset");
+  if (resetBtn) resetBtn.onclick = resetAiPromptModal;
   const cancelBtn = $("#btnAiCancel");
   if (cancelBtn) cancelBtn.onclick = closeAiPromptModal;
   const backBtn = $("#btnAiBack");

@@ -85,22 +85,34 @@ function renderPhotoPreviewInfo(){
   if (u.size_kb) metaParts.push(u.size_kb + " KB");
   const catsHtml = cats.length ? cats.map(c => `<span class="pv-cat">${escapeHtml(c)}</span>`).join("") : "";
   const mainIdx = (state.photos || []).findIndex(p => isValidPhoto(p) && p.path === item.path);
-  const status = mainIdx >= 0
+  const usages = (typeof imageUsageList === "function") ? imageUsageList(item.name) : [];
+  const status = (mainIdx >= 0
     ? `已选入主参考图 · 第 ${mainIdx + 1} 张（<Picture ${mainIdx + 1}>）`
-    : "未加入主参考图";
+    : "未加入主参考图") + (usages.length > 1 ? ` · 主图/分段共用 ${usages.length} 处` : "");
   const v = (typeof voiceBound === "function") ? voiceBound(item.name) : null;
+  const autoPose = (typeof isAutoPosePhotoName === "function") && isAutoPosePhotoName(item.name);
+  const isPose = autoPose || u.pose === true || ((typeof isPosePhotoName === "function") && isPosePhotoName(item.name));
+  let voiceText = v ? "♪ 音色：" + escapeHtml(v.title) : "♪ 未绑定音色（AI 自动）";
+  if (v && isPose) voiceText += "（姿势图不引用）";
+  else if (v && state.mode === "i2v") voiceText += "（首帧图模式不引用）";
+  const usageTip = usages.length ? `使用位置：${usages.join("、")}（音色绑定跟随图片文件，多处共用）` : "";
   box.innerHTML = `
     <div class="pv-main">
       <div class="pv-name" title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</div>
-      <div class="pv-meta">${escapeHtml(metaParts.join(" · "))}${catsHtml}</div>
+      <div class="pv-meta">${escapeHtml(metaParts.join(" · "))}${catsHtml}${isPose ? '<span class="pv-cat pose">姿势参考图</span>' : ""}</div>
       <div class="pv-status">${escapeHtml(status)}</div>
     </div>
     <div class="pv-voice">
-      <span class="pv-voice-tag ${v ? "on" : ""}">${v ? "♪ 音色：" + escapeHtml(v.title) : "♪ 未绑定音色（AI 自动）"}</span>
+      <span class="pv-voice-tag ${v ? "on" : ""}" title="${escapeHtml(usageTip)}">${voiceText}</span>
       <button type="button" class="btn gray small" id="btnPvVoice">${v ? "更换音色" : "绑定音色"}</button>
+      ${autoPose
+        ? `<span class="pv-pose-tag on" title="已按文件名或「姿势」分类识别为姿势参考图">姿势参考图</span>`
+        : `<button type="button" class="btn ${isPose ? "primary" : "gray"} small" id="btnPvPose" title="设为姿势参考图：AI 生成提示词时仅参考姿势与机位，不作为人物外观或音色参考">${isPose ? "✓ 已设为姿势图" : "设为姿势图"}</button>`}
     </div>`;
   const vb = $("#btnPvVoice");
   if (vb) vb.onclick = () => openVoicePickModal(item.name);
+  const pb = $("#btnPvPose");
+  if (pb) pb.onclick = () => setUploadPoseFlag(item.name, !(u && u.pose === true));
 }
 
 function initPhotoPreview(){

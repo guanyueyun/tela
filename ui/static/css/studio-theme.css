@@ -398,3 +398,51 @@ body.job-running .drop-thumb .acts{backdrop-filter:none}
   main{grid-template-columns:1fr;height:auto}
   .side-scroll{padding-bottom:14px}
 }
+
+/* ========== 参考图片库区域重构：标题栏 / 工具栏 / 分类条 / 图片卡片 ========== */
+.photo-lib{display:flex;flex-direction:column;gap:9px;min-width:0}
+.photo-lib .lib-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:0;flex-wrap:nowrap}
+.photo-lib .lib-title{display:flex;align-items:center;gap:8px;min-width:0;flex:1}
+.photo-lib .lib-title-txt{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:#a9b8d2;letter-spacing:.25px;white-space:nowrap;flex:none}
+.photo-lib .lib-title-txt::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--accent);box-shadow:0 0 8px rgba(91,140,255,.7);flex:none}
+.photo-lib .lib-count{font-size:11px;color:var(--muted);background:rgba(11,15,23,.75);border:1px solid var(--line);border-radius:999px;padding:2px 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;line-height:1.4}
+.photo-lib .lib-count:empty{display:none}
+.photo-lib .lib-manage-btn{margin:0;flex:none;font-size:11px;padding:4px 10px;border-radius:8px;background:rgba(91,140,255,.12);border-color:rgba(91,140,255,.34);color:#cfe0ff;white-space:nowrap}
+.photo-lib .lib-manage-btn:hover{background:rgba(91,140,255,.24);border-color:rgba(91,140,255,.62);color:#fff}
+.photo-lib .lib-tools{display:flex;gap:6px;flex-wrap:nowrap;min-width:0}
+.photo-lib .lib-tools .mini-btn{flex:1 1 0;min-width:0;margin:0;padding:6px 4px;font-size:11.5px;line-height:1.35;border-radius:9px;background:#151c2b;border:1px solid var(--line);color:#b6c3da;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.photo-lib .lib-tools .mini-btn:hover{color:#fff;border-color:#3d4d6b;background:#1b2436}
+.photo-lib .lib-tools .mini-btn.accent{background:rgba(91,140,255,.2);border-color:rgba(91,140,255,.5);color:#dce8ff}
+.photo-lib .lib-tools .mini-btn.accent:hover{background:rgba(91,140,255,.34);border-color:rgba(91,140,255,.7);color:#fff}
+.photo-lib .photo-cat-bar{gap:6px;margin-bottom:0;padding:7px 8px;border:1px solid rgba(255,255,255,.05);border-radius:11px;background:rgba(10,14,22,.55)}
+.photo-lib .cat-chip{padding:4px 10px;font-size:11.5px;line-height:1.4;background:#111827;border-color:rgba(255,255,255,.07);color:#a7b3c9}
+.photo-lib .cat-chip:hover{background:#182134;border-color:#3d4d6b;color:#fff}
+.photo-lib .cat-chip.on{background:linear-gradient(135deg,rgba(91,140,255,.36),rgba(139,107,255,.3));border-color:rgba(110,154,255,.7);color:#fff;box-shadow:0 3px 10px rgba(91,140,255,.18)}
+.photo-lib .cat-chip.add{border-style:dashed;border-color:#3a4763;background:transparent;color:#8fa0bf}
+.photo-lib .cat-chip.add:hover{border-color:var(--accent);background:rgba(91,140,255,.12);color:#fff}
+.photo-lib .photo-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;max-height:none;overflow:visible;padding-right:0}
+.photo-lib .photo-item{border-radius:12px;border:1.5px solid rgba(255,255,255,.08);background:linear-gradient(180deg,#0f1420,#0b0f17);box-shadow:0 4px 14px rgba(0,0,0,.24);transition:transform .18s var(--ease),border-color .18s var(--ease),box-shadow .18s var(--ease)}
+.photo-lib .photo-item:hover{border-color:#4b5f84;transform:translateY(-2px);box-shadow:0 8px 20px rgba(0,0,0,.32)}
+.photo-lib .photo-item.on{border-color:var(--accent);box-shadow:0 0 0 2px rgba(91,140,255,.32),0 8px 20px rgba(91,140,255,.2)}
+.photo-lib .photo-item img{transition:transform .28s var(--ease),opacity .15s}
+.photo-lib .photo-item:hover img{transform:scale(1.035)}
+.photo-lib .photo-item .num{top:6px;left:6px;min-width:20px;height:20px;line-height:20px;font-size:11px;border-radius:999px;background:linear-gradient(135deg,#5b8cff,#7f66ff);box-shadow:0 2px 8px rgba(0,0,0,.35);z-index:6}
+.photo-lib .photo-item .cat-tag{top:6px;right:6px;max-width:calc(100% - 44px);padding:3px 7px;border-radius:7px;font-size:10px;line-height:1.2;background:linear-gradient(135deg,rgba(91,140,255,.92),rgba(139,107,255,.88));border:1px solid rgba(255,255,255,.18);box-shadow:0 2px 8px rgba(0,0,0,.28);color:#fff;z-index:6}
+.photo-lib .photo-item .cat-tag.pose-tag{background:linear-gradient(135deg,rgba(122,78,180,.95),rgba(150,96,210,.9));border-color:rgba(202,152,255,.55);color:#f4e9ff}
+.photo-lib .photo-item .voice-mark{left:6px;bottom:35px;padding:1px 5px;border-radius:999px;font-size:10px;line-height:1.35;background:rgba(8,12,20,.88);border:1px solid rgba(127,224,255,.6);color:#8fe3ff;box-shadow:0 2px 6px rgba(0,0,0,.3);z-index:6}
+.photo-lib .photo-item .pacts{bottom:0;height:29px;gap:0;background:linear-gradient(180deg,rgba(8,12,20,.55),rgba(6,9,14,.96));border-top:1px solid rgba(255,255,255,.08);backdrop-filter:blur(6px);z-index:7}
+.photo-lib .photo-item .pacts button{height:29px;line-height:29px;font-size:11px;color:#c9d6ec;padding:0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;position:relative}
+.photo-lib .photo-item .pacts button + button{border-left:1px solid rgba(255,255,255,.07)}
+.photo-lib .photo-item .pacts button:hover{background:rgba(91,140,255,.34);color:#fff}
+.photo-lib .photo-item .pacts button.danger{color:#ff9db0}
+.photo-lib .photo-item .pacts button.danger:hover{background:rgba(255,92,122,.72);color:#fff}
+.photo-lib .photo-add-tile{border-radius:12px;border:1.5px dashed #34415c;background:linear-gradient(180deg,rgba(13,18,28,.72),rgba(9,13,20,.9));color:#8fa0bf}
+.photo-lib .photo-add-tile:hover{border-color:var(--accent);background:rgba(91,140,255,.1);color:#fff}
+.photo-lib .photo-add-tile .plus{font-size:24px;font-weight:300}
+.photo-lib .photo-add-tile .txt{font-size:11.5px}
+.photo-lib .photo-empty{grid-column:1/-1;padding:26px 12px;border:1.5px dashed #2b3549;border-radius:12px;background:rgba(11,15,23,.7);text-align:center;color:var(--muted);font-size:12.5px}
+body.photos-hidden #photoGrid .photo-item::before{top:43%;left:8px;right:8px;color:#7f8ea8;font-size:10.5px;line-height:1.35;letter-spacing:.2px}
+body.job-running .photo-lib .photo-item .pacts{backdrop-filter:none}
+@media (max-width:420px){
+  .photo-lib .photo-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}

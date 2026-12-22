@@ -92,8 +92,10 @@ function renderChainPrompts(){
           return `<div class="seg-photo-chip from-main missing" title="来自主参考图缺失占位：${escapeHtml(ref)}（位置 <Picture ${mIdx + 1}>，请在上方主参考图补选）"><span class="num miss">主${mIdx + 1}</span><div class="miss-ico">缺</div><div class="miss-nm">${escapeHtml(shortName(ref))}</div></div>`;
         }
         const realIdx = resolved.findIndex(x => isValidPhoto(x) && x.path === p.path);
+        const vm = typeof voiceBound === "function" ? voiceBound(p.name) : null;
         const badge = `<span class="num main" title="来自主参考图第 ${mIdx + 1} 张（对应 &lt;Picture ${realIdx + 1}&gt;）">主${realIdx + 1}</span>`;
-        return `<div class="seg-photo-chip from-main" title="来自主参考图：${escapeHtml(p.name)}（对应 <Picture ${realIdx + 1}>）；如需按位置替换部分主图请点上方「一键使用主参考图」"><img src="${imgSrc(p)}" loading="lazy">${badge}</div>`;
+        const vMark = vm ? `<span class="seg-voice" title="已绑定音色：${escapeHtml(vm.title)}（按图片文件共用）">♪</span>` : "";
+        return `<div class="seg-photo-chip from-main" title="来自主参考图：${escapeHtml(p.name)}（对应 <Picture ${realIdx + 1}>${vm ? " · 已绑定音色：" + escapeHtml(vm.title) : ""}）；如需按位置替换部分主图请点上方「一键使用主参考图」"><img src="${imgSrc(p)}" loading="lazy">${badge}${vMark}</div>`;
       }).join("");
     }
     chips += sp.map((p, j) => {
@@ -110,7 +112,9 @@ function renderChainPrompts(){
         : (realIdx >= 0
           ? `<span class="num" title="对应 &lt;Picture ${realIdx + 1}&gt;">${realIdx + 1}</span>`
           : `<span class="num" style="background:var(--err)" title="${state.mode !== "ref" && useMain ? "已勾选使用主首帧图，本段图暂不生效" : "超出上限不会生效"}">${state.mode !== "ref" && useMain ? "未" : "超"}</span>`);
-      return `<div class="seg-photo-chip" data-repseg="${i}" data-repidx="${j}" title="${escapeHtml(p.name)}${realIdx >= 0 ? `（对应 <Picture ${realIdx + 1}>，点击替换该位置）` : "（暂不生效）"}"><img src="${imgSrc(p)}" loading="lazy">${badge}<button type="button" class="rm" data-rmseg="${i}" data-rmidx="${j}" title="移除">✕</button></div>`;
+      const vm = typeof voiceBound === "function" ? voiceBound(p.name) : null;
+      const vMark = vm ? `<span class="seg-voice" title="已绑定音色：${escapeHtml(vm.title)}（按图片文件共用）">♪</span>` : "";
+      return `<div class="seg-photo-chip" data-repseg="${i}" data-repidx="${j}" title="${escapeHtml(p.name)}${realIdx >= 0 ? `（对应 <Picture ${realIdx + 1}>，点击替换该位置）` : "（暂不生效）"}${vm ? " · 已绑定音色：" + escapeHtml(vm.title) : ""}"><img src="${imgSrc(p)}" loading="lazy">${badge}${vMark}<button type="button" class="rm" data-rmseg="${i}" data-rmidx="${j}" title="移除">✕</button></div>`;
     }).join("");
     html += `<div class="chain-prompt"><div class="label"><span>第 ${i} 段提示词（留空沿用主提示词）</span></div>` +
       `<textarea data-seg="${i}" spellcheck="false" placeholder="描述第 ${i} 段要延续的画面/动作，留空则沿用上方主提示词…">${escapeHtml(old[i] || "")}</textarea>` +

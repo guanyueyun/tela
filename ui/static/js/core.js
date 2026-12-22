@@ -15,7 +15,7 @@ const state = {
 
 const MODE_HINTS = {
   ref:"上传人物照片作为参考，保持长相、服装生成新场景视频（Ref2VA + Pika 6步加速）。",
-  i2v:"上传一张图片作为视频第一帧，让画面动起来（FL2VA + Turbo 8步加速）。",
+  i2v:"上传一张图片作为视频第一帧，让画面动起来（FL2VA + Turbo 8步加速；首帧图模式不引用绑定音色）。",
   t2v:"纯文字描述生成视频，无需图片（FL2VA + Turbo 8步加速）。"
 };
 const MODE_NAMES = { ref:"人物参考", i2v:"首帧图生视频", t2v:"文生视频" };

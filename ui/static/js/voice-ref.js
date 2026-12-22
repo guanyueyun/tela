@@ -7,9 +7,26 @@ function voiceBound(imageName){
   const vn = state.voiceBindings[voiceImgName(imageName)];
   return vn ? (state.voices.find(v => v.name === vn) || null) : null;
 }
+// 统计某张图片当前在主参考图与各分段中的使用位置（音色绑定按文件名共享）
+function imageUsageList(imageName){
+  const bn = voiceImgName(imageName);
+  if (!bn) return [];
+  const out = [];
+  (state.photos || []).forEach((p, i) => {
+    if (isValidPhoto(p) && voiceImgName(p.name) === bn) out.push(`主参考图第 ${i + 1} 张`);
+  });
+  const n = typeof currentChainSegs === "function" ? currentChainSegs() : 1;
+  for (let seg = 2; seg <= n; seg++) {
+    const rs = typeof resolveSegPhotos === "function" ? resolveSegPhotos(seg) : (state.segmentPhotos[seg] || []);
+    const idx = rs.findIndex(p => isValidPhoto(p) && voiceImgName(p.name) === bn);
+    if (idx >= 0) out.push(`第 ${seg} 段 <Picture ${idx + 1}>`);
+  }
+  return out;
+}
 function voiceBindTip(imageName){
   const v = voiceBound(imageName);
-  return v ? `已绑定音色：${escapeHtml(v.title)}（点击更换）` : "未绑定音色，点击选择";
+  const i2vNote = state.mode === "i2v" ? "（首帧图模式不引用参考音色）" : "";
+  return v ? `已绑定音色：${escapeHtml(v.title)}${i2vNote}（点击更换）` : "未绑定音色，点击选择" + i2vNote;
 }
 function voiceMarkHtml(imageName){
   const v = voiceBound(imageName);
@@ -42,6 +59,7 @@ function refreshVoiceBindingsUI(){
   if ($("#voiceModal").classList.contains("open")) renderVoiceManagerList();
   if ($("#voicePickModal").classList.contains("open")) renderVoicePickList();
   if ($("#photoPreviewModal") && $("#photoPreviewModal").classList.contains("open") && typeof renderPhotoPreviewInfo === "function") renderPhotoPreviewInfo();
+  if ($("#aiPromptModal") && $("#aiPromptModal").classList.contains("open") && typeof renderAiSegCards === "function") renderAiSegCards();
 }
 
 async function loadVoiceLibrary(){
@@ -163,8 +181,21 @@ function renderVoicePickList(){
   const list = $("#voicePickList");
   if (!list) return;
   const cur = voiceBound(target);
+  const usages = imageUsageList(target);
   const tEl = $("#voicePickTarget");
-  if (tEl) tEl.textContent = `目标图片：${shortName(target)} · 当前：${cur ? cur.title : "AI 自动音色"}`;
+  if (tEl) {
+    tEl.textContent = `目标图片：${shortName(target)} · 当前：${cur ? cur.title : "AI 自动音色"}`
+      + (usages.length > 1 ? ` · 主图与分段共用（${usages.length} 处）` : "");
+    tEl.title = usages.length ? "使用位置：" + usages.join("、") : "";
+  }
+  const noteEl = $("#voicePickNote");
+  if (noteEl) {
+    const notes = ["音色绑定跟随图片文件：同一张图用于主参考图或任一分段时共用同一个音色，套用主图到分段后无需重复绑定。"];
+    if (usages.length > 1) notes.push(`这张图当前被 ${usages.length} 处使用：${usages.join("、")}；绑定或解除会同时影响这些位置。`);
+    if (state.mode === "i2v") notes.push("当前为「首帧图生视频」模式：首帧图不引用参考音色，绑定会保存但仅在「人物参考」模式生效。");
+    noteEl.textContent = notes.join(" ");
+    noteEl.style.display = "block";
+  }
   if (!state.voices.length) {
     list.innerHTML = '<div class="voice-empty">音色库为空。点击上方「上传新音色」，上传后会自动绑定到这张图片。</div>';
     return;
@@ -191,6 +222,16 @@ async function pickVoiceForTarget(voiceName){
     const cur = voiceBound(target);
     if (cur && cur.name === voiceName) { closeVoicePickModal(); return; }
   }
+  const usages = imageUsageList(target);
+  if (!voiceName && usages.length > 1) {
+    const ok = await uiConfirm({
+      title: "解除音色绑定",
+      desc: `图片「${shortName(target)}」当前被 ${usages.length} 处共用：${usages.join("、")}。\n解除绑定后这些位置都会改用 AI 自动音色。`,
+      danger: true,
+      okText: "解除绑定",
+    });
+    if (!ok) return;
+  }
   _voiceBinding = true;
   try {
     const res = await fetch("/api/voices/bind", {
@@ -201,7 +242,14 @@ async function pickVoiceForTarget(voiceName){
     if (data.error) { uiToast(data.error, "error"); return; }
     applyVoicePayload(data);
     const v = voiceName ? state.voices.find(x => x.name === voiceName) : null;
-    uiToast(v ? `已绑定音色：${v.title}` : "已解除绑定，将使用 AI 自动音色", "ok");
+    let msg;
+    if (v) {
+      msg = `已绑定音色：${v.title}` + (usages.length > 1 ? `（${usages.length} 处共用将同时生效）` : "");
+      if (state.mode === "i2v") msg += "；当前首帧图模式不引用参考音色，切到人物参考模式后生效";
+    } else {
+      msg = "已解除绑定，将使用 AI 自动音色" + (usages.length > 1 ? `（${usages.length} 处共用位置均已解除）` : "");
+    }
+    uiToast(msg, "ok");
     closeVoicePickModal();
   } catch(e) { uiToast("绑定失败：" + e, "error"); }
   finally { _voiceBinding = false; }
@@ -219,7 +267,11 @@ async function uploadVoiceForTarget(files){
       const b = await res.json();
       if (b.error) { uiToast(b.error, "error"); return; }
       applyVoicePayload(b);
-      uiToast(`已上传并绑定音色：${data.voice.title}`, "ok");
+      const usages = imageUsageList(target);
+      let msg = `已上传并绑定音色：${data.voice.title}`;
+      if (usages.length > 1) msg += `（${usages.length} 处共用将同时生效）`;
+      if (state.mode === "i2v") msg += "；当前首帧图模式不引用参考音色";
+      uiToast(msg, "ok");
       closeVoicePickModal();
     } catch(e) { uiToast("绑定失败：" + e, "error"); }
   }

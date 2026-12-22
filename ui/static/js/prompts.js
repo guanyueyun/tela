@@ -98,6 +98,130 @@ async function savePrompt(asNew){
   }
 }
 
+function clearSegmentPromptTexts(){
+  const n = currentChainSegs();
+  for (let i = 2; i <= n; i++) {
+    const t = document.querySelector(`#chainPrompts textarea[data-seg="${i}"]`);
+    if (t) t.value = "";
+  }
+}
+
+function promptEditorSnapshot(){
+  const segs = [];
+  const n = currentChainSegs();
+  for (let i = 2; i <= n; i++) {
+    const t = document.querySelector(`#chainPrompts textarea[data-seg="${i}"]`);
+    segs.push(t ? String(t.value || "").trim() : "");
+  }
+  return {
+    name: $("#promptName").value.trim(),
+    text: $("#prompt").value.trim(),
+    segs,
+  };
+}
+
+function promptEditorHasContent(){
+  const s = promptEditorSnapshot();
+  return !!(s.name || s.text || s.segs.some(Boolean) || state.selectedPromptId);
+}
+
+function promptEditorMatchesSaved(p){
+  if (!p) return false;
+  const snap = promptEditorSnapshot();
+  if (snap.name !== (p.name || "")) return false;
+  const raw = String(p.text || "");
+  const multiRe = /^[ \t]*(?:-{3,}|={3,})[ \t]*第[ \t]*\d+[ \t]*段[ \t]*(?:-{3,}|={3,})[ \t]*$/m;
+  if (multiRe.test(raw)) {
+    const parsed = parseImportedPrompt(raw, "");
+    const segs = (parsed.segments || []).slice(0, 20);
+    if (segs.length > 1) {
+      if (snap.text !== String(segs[0] || "").trim()) return false;
+      const savedSegs = segs.slice(1).map(x => String(x || "").trim());
+      if (currentChainSegs() !== segs.length) return false;
+      if (snap.segs.length !== savedSegs.length) return false;
+      for (let i = 0; i < savedSegs.length; i++) {
+        if (snap.segs[i] !== savedSegs[i]) return false;
+      }
+      return true;
+    }
+  }
+  if (snap.text !== raw.trim()) return false;
+  return !snap.segs.some(Boolean);
+}
+
+async function newPromptEntry(){
+  if (promptEditorHasContent()) {
+    const ok = await uiConfirm({
+      title: "新增空白提示词",
+      desc: "将清空当前提示词名称与编辑内容（含主提示词和各分段提示词），准备新建空白提示词。",
+      note: "不会删除提示词库中已保存的内容，也不会改动参考图与生成参数。",
+      tone: "warn",
+      danger: false,
+      okText: "确认新建",
+      cancelText: "取消",
+    });
+    if (!ok) return;
+  }
+  $("#promptName").value = "";
+  $("#prompt").value = "";
+  $("#prompt").dataset.auto = "0";
+  $("#prompt").dispatchEvent(new Event("input", { bubbles: true }));
+  clearSegmentPromptTexts();
+  state.selectedPromptId = "";
+  renderPromptSelect();
+  setTimeout(() => { const el = $("#promptName"); if (el) el.focus(); }, 30);
+  uiToast("已新建空白提示词，填写名称与内容后点击「保存」", "ok");
+}
+
+async function resetPromptEditor(){
+  const p = state.selectedPromptId ? state.prompts.find(x => x.id === state.selectedPromptId) : null;
+  if (p) {
+    if (promptEditorMatchesSaved(p)) {
+      uiToast("当前内容与提示词库已保存内容一致，无需重置", "info");
+      return;
+    }
+    const ok = await uiConfirm({
+      title: "重置提示词编辑",
+      desc: `将放弃当前未保存的修改，恢复为提示词库中「${p.name}」的已保存内容（含名称与多段提示词）。`,
+      note: "仅恢复当前提示词编辑区，不会改动参考图、参数或提示词库内容。",
+      tone: "warn",
+      danger: false,
+      okText: "恢复已保存内容",
+      cancelText: "取消",
+    });
+    if (!ok) return;
+    loadPromptIntoEditor(p, true);
+    const raw = String(p.text || "");
+    const multiRe = /^[ \t]*(?:-{3,}|={3,})[ \t]*第[ \t]*\d+[ \t]*段[ \t]*(?:-{3,}|={3,})[ \t]*$/m;
+    if (!multiRe.test(raw)) clearSegmentPromptTexts();
+    $("#prompt").dispatchEvent(new Event("input", { bubbles: true }));
+    uiToast(`已重置为「${p.name}」的已保存内容`, "ok");
+    return;
+  }
+  if (!promptEditorHasContent()) {
+    uiToast("当前提示词编辑区已是空白，无需重置", "info");
+    return;
+  }
+  const ok = await uiConfirm({
+    title: "重置提示词编辑",
+    desc: "当前未选择提示词库条目，重置将清空提示词名称、主提示词与各分段提示词。",
+    note: "仅清空当前编辑区，不会删除提示词库中已保存的内容，也不会改动参考图与参数。",
+    tone: "warn",
+    danger: false,
+    okText: "确认清空",
+    cancelText: "取消",
+  });
+  if (!ok) return;
+  $("#promptName").value = "";
+  $("#prompt").value = "";
+  $("#prompt").dataset.auto = "0";
+  $("#prompt").dispatchEvent(new Event("input", { bubbles: true }));
+  clearSegmentPromptTexts();
+  state.selectedPromptId = "";
+  renderPromptSelect();
+  uiToast("已重置提示词编辑区", "ok");
+}
+
 async function deletePrompt(){
   if (!state.selectedPromptId) { uiToast("请先在下拉框选择一个提示词", "warn"); return; }
   const p = state.prompts.find(x => x.id === state.selectedPromptId);

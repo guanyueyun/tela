@@ -118,6 +118,29 @@ async function uploadFilesToCategory(files, cat, onProgress){
   return savedNames.length;
 }
 
+async function setUploadPoseFlag(name, poseOn){
+  if (!name) return false;
+  try {
+    const res = await fetch("/api/uploads/pose", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ names: [name], pose: !!poseOn }),
+    });
+    const data = await res.json();
+    if (data.error) { uiToast(data.error, "error"); return false; }
+    applyUploadsPayload(data);
+    refreshPhotoUI();
+    afterPhotosChanged();
+    uiToast(poseOn
+      ? `已将「${shortName(name)}」设为姿势参考图（生成提示词时会按姿势与机位参考处理）`
+      : `已取消「${shortName(name)}」的姿势参考图标记`, "ok");
+    return true;
+  } catch(e) {
+    uiToast("设置姿势标记失败：" + e, "error");
+    return false;
+  }
+}
+
 function renderMgrGrid(){
   renderMgrCatBar();
   const isCustomCat = !!(state.mgrCatFilter && state.mgrCatFilter !== "__none__");
@@ -136,6 +159,11 @@ function renderMgrGrid(){
     box.innerHTML = list.map(u => {
       const cats = uploadCatsOf(u);
       const voice = voiceBound(u.name);
+      const autoPose = typeof isAutoPosePhotoName === "function" && isAutoPosePhotoName(u.name);
+      const isPose = autoPose || u.pose === true;
+      const voiceTitle = voice
+        ? ("已绑定音色：" + voice.title + (isPose ? "（姿势图不引用音色）" : (state.mode === "i2v" ? "（首帧图模式不引用）" : "")))
+        : "未绑定音色，点击下方「音色」选择";
       return `<div class="mgr-item ${state.mgrSelected.has(u.name) ? "sel" : ""} ${isSelected(u.path) ? "cur" : ""}" data-name="${escapeHtml(u.name)}">
         <input type="checkbox" class="chk" ${state.mgrSelected.has(u.name) ? "checked" : ""} data-chk="${escapeHtml(u.name)}">
         <button type="button" class="pv-btn" data-pv-kind="mgr" data-pv-path="${escapeHtml(u.path)}" title="预览大图">⤢</button>
@@ -143,11 +171,14 @@ function renderMgrGrid(){
         <div class="info">
           <div class="nm" title="${escapeHtml(u.name)}">${escapeHtml(u.name)}</div>
           <div>${u.mtime} · ${u.size_kb} KB</div>
-          <div class="mgr-cats">${cats.length ? cats.map(c => `<span class="cat-tag">${escapeHtml(c)}</span>`).join("") : `<span class="cat-tag none">未分类</span>`}</div>
-          <div class="mgr-voice ${voice ? "on" : ""}" title="${voice ? "已绑定音色：" + escapeHtml(voice.title) : "未绑定音色，点击下方「音色」选择"}">♪ ${voice ? escapeHtml(voice.title) : "未绑定音色"}</div>
+          <div class="mgr-cats">${cats.length ? cats.map(c => `<span class="cat-tag">${escapeHtml(c)}</span>`).join("") : `<span class="cat-tag none">未分类</span>`}${(isPose && !cats.includes("姿势")) ? '<span class="cat-tag pose-tag" title="姿势参考图：仅参考姿势与机位">姿势图</span>' : ""}</div>
+          <div class="mgr-voice ${voice ? "on" : ""}" title="${escapeHtml(voiceTitle)}">♪ ${voice ? escapeHtml(voice.title) : "未绑定音色"}${(voice && isPose) ? "（姿势图不引用）" : ""}</div>
         </div>
         <div class="mgr-acts">
           <button type="button" class="${voice ? "voice-on" : ""}" data-voice-bind="${escapeHtml(u.name)}" title="${voice ? "已绑定：" + escapeHtml(voice.title) + "（点击更换）" : "绑定音色"}">音色</button>
+          ${autoPose
+            ? `<button type="button" class="pose-on" disabled title="已按文件名或「姿势」分类识别为姿势参考图">✓ 姿势</button>`
+            : `<button type="button" class="${isPose ? "pose-on" : ""}" data-act="pose" title="${isPose ? "已手动设为姿势参考图（点击取消）" : "设为姿势参考图：AI 生成提示词时仅参考姿势与机位，不作为人物外观或音色参考"}">${isPose ? "✓ 姿势" : "姿势"}</button>`}
           <button type="button" data-act="cat" title="设置分类">分类</button>
           <button type="button" data-act="replace" title="用新图片替换此文件（文件名不变）">替换</button>
           <button type="button" data-act="del" class="danger" title="删除此图片">删除</button>
@@ -173,6 +204,10 @@ function renderMgrGrid(){
     if (!name) return;
     const act = btn.dataset.act;
     if (act === "cat") return openCatModal([name]);
+    if (act === "pose") {
+      const u = state.uploads.find(x => x.name === name);
+      return setUploadPoseFlag(name, !(u && u.pose === true));
+    }
     if (act === "replace") {
       state.mgrReplaceName = name;
       const inp = $("#mgrReplaceFile");

@@ -11,13 +11,24 @@ const AI_POSE_ANGLE_MAP = {
   diag: "斜侧",
 };
 
-function isPosePhotoName(name){
+function isAutoPosePhotoName(name){
   const n = String(name || "").trim();
   if (!n) return false;
   if (/^pose_/i.test(n)) return true;
   if (typeof state !== "undefined" && Array.isArray(state.uploads)) {
     const u = state.uploads.find(x => x && x.name === n);
     if (u && Array.isArray(u.cats) && u.cats.includes("姿势")) return true;
+  }
+  return false;
+}
+
+function isPosePhotoName(name){
+  const n = String(name || "").trim();
+  if (!n) return false;
+  if (isAutoPosePhotoName(n)) return true;
+  if (typeof state !== "undefined" && Array.isArray(state.uploads)) {
+    const u = state.uploads.find(x => x && x.name === n);
+    if (u && u.pose === true) return true;
   }
   return false;
 }
@@ -187,22 +198,23 @@ function applyMatchedPosesToConfig(matches){
 async function runAiMatchPoses(targetOrIndices, opts){
   opts = opts || {};
   const silent = !!opts.silent;
-  if (_aiMatchingPoses) return false;
-  if (!opts.allowDuringGen && (_aiGenerating || _aiDescribing)) return false;
+  const fail = (error) => ({ ok: false, matched: 0, requested: 0, error: error || "" });
+  if (_aiMatchingPoses) return fail("正在匹配姿势参考图，请稍候");
+  if (!opts.allowDuringGen && (_aiGenerating || _aiDescribing)) return fail("当前正在生成，请稍候");
   if (state.mode === "t2v") {
     if (!silent) uiToast("文生视频模式无需姿势参考图", "warn");
-    return false;
+    return fail("文生视频模式无需姿势参考图");
   }
   const stInfo = await loadAiStatus();
   if (!stInfo || !stInfo.poselib_status || !stInfo.poselib_status.available) {
     if (!silent) uiToast("本地姿态库不可用，请确认 D:\\AI\\姿态库\\data\\pose-zh.json 是否存在", "warn");
-    return false;
+    return fail("本地姿态库不可用");
   }
   const payload = collectAiPayload(Array.isArray(targetOrIndices) ? "all" : (targetOrIndices || "all"));
   const hasCtx = payload.global_instruction || payload.segments.some(s => s.instruction || s.existing);
   if (!hasCtx) {
     if (!silent) uiToast("请先填写整体描述或分段描述，再让 AI 匹配姿势参考图", "warn");
-    return false;
+    return fail("请先填写整体描述或分段描述");
   }
 
   let targetIndices;
@@ -213,7 +225,7 @@ async function runAiMatchPoses(targetOrIndices, opts){
   } else {
     targetIndices = [parseInt(targetOrIndices, 10)].filter(n => Number.isFinite(n) && n >= 1);
   }
-  if (!targetIndices.length) return true;
+  if (!targetIndices.length) return { ok: true, matched: 0, requested: 0, error: "" };
 
   if (!silent && targetOrIndices === "all") {
     const already = targetIndices.filter(idx => segHasPosePhoto(idx));
@@ -225,7 +237,7 @@ async function runAiMatchPoses(targetOrIndices, opts){
         tone: "warn",
         okText: "继续匹配",
       });
-      if (!ok) return false;
+      if (!ok) return { ok: false, matched: 0, requested: targetIndices.length, error: "", cancelled: true };
     }
   }
 
@@ -258,10 +270,9 @@ async function runAiMatchPoses(targetOrIndices, opts){
     if (!res.ok || data.error) {
       const errMsg = data.error || `HTTP ${res.status}`;
       if (!silent) uiToast(errMsg, "error");
-      else uiToast("自动匹配姿势参考图失败，将继续按当前参考图生成", "warn");
       if (st) st.textContent = "姿势匹配失败";
       targetIndices.forEach(idx => setAiSegStatus(idx, "匹配失败", "err", errMsg));
-      return false;
+      return { ok: false, matched: 0, requested: targetIndices.length, error: errMsg };
     }
     const matches = Array.isArray(data.matches) ? data.matches : [];
     const cnt = applyMatchedPosesToConfig(matches);
@@ -269,6 +280,7 @@ async function runAiMatchPoses(targetOrIndices, opts){
       const tag = [m.code, m.angle].filter(Boolean).join("·");
       setAiSegStatus(m.index, `已匹配姿势 ${tag}`, "ok", m.reason || m.name || "");
     });
+    const partial = cnt < targetIndices.length;
     if (st) {
       st.textContent = isSingle
         ? `第 ${targetIndices[0]} 段已匹配姿势参考图 · ${data.model || ""}`
@@ -278,22 +290,22 @@ async function runAiMatchPoses(targetOrIndices, opts){
       uiToast(
         isSingle
           ? `第 ${targetIndices[0]} 段已配置姿势参考图`
-          : `已从姿态库为 ${cnt} 个分段配置姿势参考图`,
-        "ok"
+          : (partial ? `已为 ${cnt}/${targetIndices.length} 段配置姿势参考图，其余分段未匹配到合适姿势` : `已从姿态库为 ${cnt} 个分段配置姿势参考图`),
+        partial ? "warn" : "ok"
       );
     }
-    return cnt > 0;
+    return { ok: true, matched: cnt, requested: targetIndices.length, error: "" };
   } catch (e) {
     if (e && e.name === "AbortError") {
       if (st) st.textContent = "已取消姿势匹配";
       targetIndices.forEach(idx => setAiSegStatus(idx, "已取消"));
       return "aborted";
     }
-    if (!silent) uiToast("匹配姿势参考图失败：" + e, "error");
-    else uiToast("自动匹配姿势参考图失败，将继续按当前参考图生成", "warn");
+    const errMsg = (e && e.message) ? e.message : String(e);
+    if (!silent) uiToast("匹配姿势参考图失败：" + errMsg, "error");
     if (st) st.textContent = "姿势匹配失败";
-    targetIndices.forEach(idx => setAiSegStatus(idx, "匹配失败", "err"));
-    return false;
+    targetIndices.forEach(idx => setAiSegStatus(idx, "匹配失败", "err", errMsg));
+    return { ok: false, matched: 0, requested: targetIndices.length, error: errMsg };
   } finally {
     _aiAbortCtrl = null;
     _aiMatchingPoses = false;
@@ -305,5 +317,8 @@ function initAiPoseMatch(){
   const btn = $("#btnAiMatchPoses");
   if (btn) btn.onclick = () => runAiMatchPoses("all");
   const cb = $("#aiUsePoseLib");
-  if (cb) cb.onchange = () => saveAiAutoPosePref(cb.checked);
+  if (cb) cb.onchange = () => {
+    saveAiAutoPosePref(cb.checked);
+    if ($("#aiPromptModal") && $("#aiPromptModal").classList.contains("open") && typeof renderAiSegCards === "function") renderAiSegCards();
+  };
 }

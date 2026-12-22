@@ -47,8 +47,20 @@
         <input type="file" id="fileInput" accept="image/*" multiple style="display:none">
       </div>
 
-      <div>
-        <div class="label" style="align-items:center"><span style="white-space:nowrap">参考图片库 <span class="hintline" id="photoCount" style="margin-left:6px"></span></span><span class="lib-actions"><button class="mini-btn accent" style="margin:0;white-space:nowrap;display:none" id="btnPhotoAddToCat" title="向当前分类添加或上传图片">＋ 添图</button><button class="mini-btn" style="margin:0;white-space:nowrap" id="btnPoseLib">姿态库</button><button class="mini-btn" style="margin:0;white-space:nowrap" id="btnVoiceLib" title="管理音色库（参考图可在图片上随时绑定音色）">音色管理</button><button class="mini-btn" style="margin:0;white-space:nowrap" id="btnPhotoHide">隐藏图片</button><button class="mini-btn" style="margin:0;white-space:nowrap" id="btnPhotoManage">管理全部</button></span></div>
+      <div class="photo-lib">
+        <div class="lib-head">
+          <div class="lib-title">
+            <span class="lib-title-txt">参考图片库</span>
+            <span class="lib-count" id="photoCount"></span>
+          </div>
+          <button class="mini-btn lib-manage-btn" id="btnPhotoManage" title="批量管理参考图片与分类">管理全部</button>
+        </div>
+        <div class="lib-tools">
+          <button class="mini-btn accent" id="btnPhotoAddToCat" title="向当前分类添加或上传图片" style="display:none">＋ 添图</button>
+          <button class="mini-btn" id="btnPoseLib" title="从本地姿态库挑选姿势参考图">姿态库</button>
+          <button class="mini-btn" id="btnVoiceLib" title="管理音色库（参考图可在图片上随时绑定音色）">音色管理</button>
+          <button class="mini-btn" id="btnPhotoHide" title="隐藏图片缩略图（隐私模式）">隐藏图片</button>
+        </div>
         <div class="photo-cat-bar" id="photoCatBar" style="display:none"></div>
         <div class="photo-grid" id="photoGrid"><div class="photo-empty">还没有上传过图片</div></div>
       </div>
@@ -75,6 +87,8 @@
       <div class="import-warn" id="importWarnBox" style="display:none"></div>
       <div class="pm-row">
         <select id="promptSelect"></select>
+        <button class="pm-btn" id="btnPromptNew" title="新建空白提示词（不删除提示词库已有内容，参考图与参数保持不变）">新增</button>
+        <button class="pm-btn" id="btnPromptReset" title="放弃当前修改，恢复为提示词库已保存内容；未选择提示词时清空为空白">重置</button>
         <button class="pm-btn del" id="btnPromptDelete">删除</button>
       </div>
       <div class="pm-name-row">
@@ -462,6 +476,7 @@
         </div>
       </div>
       <div class="hintline" id="samModeDesc" style="margin:8px 0 10px"></div>
+      <div class="sam-info" id="samVoiceNote" style="display:none"></div>
       <div class="sam-map-list" id="samMapList"></div>
       <div class="sam-seg-box">
         <div class="sam-seg-head">
@@ -702,6 +717,7 @@
       <h4 class="ai-head-title"><span>AI 生成提示词</span><select id="aiModelSwitch" class="ai-model-select" title="切换当前使用的 AI 模型"></select></h4>
       <div class="ai-head-acts">
         <button class="link-btn" id="btnAiConfig">模型配置</button>
+        <button class="link-btn" id="btnAiReset" title="清空当前弹窗内的整体描述、分段描述与已生成结果，并恢复默认选项">重置</button>
         <button class="link-btn" id="btnAiClose">关闭</button>
       </div>
     </div>
@@ -730,7 +746,7 @@
             <button type="button" class="ai-ref-link" id="aiRefLibHint" title="点击打开模型配置修改参考库目录">未配置</button>
           </div>
           <div class="ai-sum-item ai-sum-ref-wrap">
-            <label class="ai-sum-check" title="开启后生成提示词前会自动从本地姿态库为未配置姿势图的分段挑选对应姿势参考图，并在提示词中说明姿势参考">
+            <label class="ai-sum-check" title="开启后生成提示词前会自动从本地姿态库为未配置姿势图的分段挑选对应姿势参考图，并在提示词中说明姿势参考；若未能匹配成功会先弹窗询问是否继续">
               <input type="checkbox" id="aiUsePoseLib" checked>
               <span>自动匹配姿势库参考图</span>
             </label>
@@ -891,8 +907,9 @@
   <div class="modal" style="width:min(680px,96vw)">
     <div class="modal-head"><h4>选择音色</h4><button class="link-btn" id="btnVoicePickClose">关闭</button></div>
     <div class="modal-body">
-      <div class="hintline" id="voicePickTarget" style="margin-bottom:10px"></div>
-      <div class="mgr-toolbar" style="margin-bottom:10px">
+      <div class="hintline" id="voicePickTarget" style="margin-bottom:6px"></div>
+      <div class="voice-pick-note" id="voicePickNote" style="display:none"></div>
+      <div class="mgr-toolbar" style="margin:10px 0">
         <button type="button" class="btn primary small" id="btnVoicePickUpload">上传新音色并绑定</button>
         <input type="file" id="voicePickInput" accept=".wav,.mp3,.m4a,.aac,.flac,.ogg,audio/*" style="display:none">
         <button type="button" class="btn gray small" id="btnVoicePickUnbind">不绑定（AI 自动音色）</button>
