@@ -467,12 +467,13 @@ body.job-running .photo-lib .photo-item .pacts{backdrop-filter:none}
 .prompt-card .pm-btn.del:hover{color:#fff;background:rgba(255,92,122,.26);border-color:rgba(255,92,122,.55)}
 .prompt-import-status{margin:-2px 0 0}
 .prompt-card #photoMapping:empty,.prompt-card #promptImportStatus:empty{display:none}
-.prompt-lib-row,.prompt-name-row{display:flex;align-items:center;gap:6px;margin:0}
-.prompt-lib-row select{flex:1;min-width:0;height:34px;padding:0 10px;font-size:12.5px;border-radius:9px;background:#0c111b;border-color:var(--line);cursor:pointer}
+.prompt-lib-row,.prompt-name-row{align-items:center;gap:6px;margin:0}
+.prompt-lib-row{display:grid;grid-template-columns:minmax(0,1fr) 40px 40px 40px}
+.prompt-name-row{display:grid;grid-template-columns:minmax(0,1fr) 60px 66px}
+.prompt-lib-row select{width:100%;min-width:0;height:34px;padding:0 10px;font-size:12.5px;border-radius:9px;background:#0c111b;border-color:var(--line);cursor:pointer}
 .prompt-lib-row select:hover{border-color:#3d4d6b}
-.prompt-lib-row .pm-btn{flex:none;min-width:46px;padding:0 10px}
-.prompt-name-row input{flex:1;min-width:0;height:34px;padding:0 11px;font-size:12.5px;border-radius:9px;background:#0c111b}
-.prompt-name-row .pm-btn{flex:none;min-width:52px}
+.prompt-lib-row .pm-btn,.prompt-name-row .pm-btn{width:100%;min-width:0;padding:0}
+.prompt-name-row input{width:100%;min-width:0;height:34px;padding:0 11px;font-size:12.5px;border-radius:9px;background:#0c111b}
 .prompt-card #prompt{min-height:156px;font-size:12.5px;line-height:1.68;border-radius:10px;background:#0b0f17;border-color:var(--line);padding:11px 12px}
 .prompt-card #prompt:focus{background:#0d121c;border-color:rgba(91,140,255,.75);box-shadow:0 0 0 3px rgba(91,140,255,.14)}
 .prompt-tip{display:flex;align-items:flex-start;gap:7px;padding:8px 10px;border-radius:10px;border:1px solid rgba(91,140,255,.14);background:rgba(91,140,255,.055);color:#8fa0bd;font-size:11.5px;line-height:1.65}
