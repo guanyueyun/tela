@@ -240,7 +240,6 @@ function initVoiceRef(){
   const modal = $("#voiceModal");
   if (modal) {
     $("#btnVoiceModalClose").onclick = closeVoiceModal;
-    modal.onclick = e => { if (e.target.id === "voiceModal") closeVoiceModal(); };
     $("#btnVoiceUpload").onclick = () => { const inp = $("#voiceUploadInput"); inp.value = ""; inp.click(); };
     $("#voiceUploadInput").onchange = async () => {
       const files = $("#voiceUploadInput").files;
@@ -251,7 +250,6 @@ function initVoiceRef(){
   const pick = $("#voicePickModal");
   if (pick) {
     $("#btnVoicePickClose").onclick = closeVoicePickModal;
-    pick.onclick = e => { if (e.target.id === "voicePickModal") closeVoicePickModal(); };
     $("#btnVoicePickUnbind").onclick = () => pickVoiceForTarget("");
     $("#btnVoicePickUpload").onclick = () => { const inp = $("#voicePickInput"); inp.value = ""; inp.click(); };
     $("#voicePickInput").onchange = async () => {

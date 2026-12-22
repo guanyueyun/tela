@@ -7,6 +7,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from .config import UI_DIR
@@ -65,22 +66,72 @@ def normalize_reasoning_effort(raw):
     return val if val in VALID_REASONING_EFFORTS else DEFAULT_AI_REASONING_EFFORT
 
 
-def load_ai_config():
-    cfg = {}
+def _new_model_id():
+    return "m_" + uuid.uuid4().hex[:10]
+
+
+def _load_ai_config_file():
     try:
         data = json.loads(AI_CONFIG_FILE.read_text(encoding="utf-8"))
-        if isinstance(data, dict):
-            cfg = data
+        return data if isinstance(data, dict) else {}
     except Exception:
-        cfg = {}
-    base_url = as_text(os.environ.get("TELA_AI_BASE_URL") or cfg.get("base_url") or DEFAULT_AI_BASE_URL).strip().rstrip("/")
-    api_key = as_text(os.environ.get("TELA_AI_API_KEY") or cfg.get("api_key") or "").strip()
-    model = as_text(os.environ.get("TELA_AI_MODEL") or cfg.get("model") or DEFAULT_AI_MODEL).strip()
+        return {}
+
+
+def _normalize_stored_profiles(stored):
+    """把配置文件的模型方案规范化为列表，兼容旧版单模型字段。返回 (profiles, active_id)。"""
+    profiles = []
+    raw_models = stored.get("models")
+    if isinstance(raw_models, list) and raw_models:
+        seen = set()
+        for item in raw_models[:20]:
+            if not isinstance(item, dict):
+                continue
+            model = as_text(item.get("model") or "").strip() or DEFAULT_AI_MODEL
+            base_url = as_text(item.get("base_url") or DEFAULT_AI_BASE_URL).strip().rstrip("/") or DEFAULT_AI_BASE_URL
+            pid = as_text(item.get("id") or "").strip()
+            if not pid or pid in seen:
+                pid = _new_model_id()
+                while pid in seen:
+                    pid = _new_model_id()
+            seen.add(pid)
+            profiles.append({
+                "id": pid,
+                "name": as_text(item.get("name") or "").strip()[:60] or model[:60],
+                "base_url": base_url,
+                "api_key": as_text(item.get("api_key") or "").strip(),
+                "model": model,
+                "reasoning_effort": normalize_reasoning_effort(item.get("reasoning_effort")),
+            })
+    if not profiles:
+        model = as_text(stored.get("model") or DEFAULT_AI_MODEL).strip() or DEFAULT_AI_MODEL
+        base_url = as_text(stored.get("base_url") or DEFAULT_AI_BASE_URL).strip().rstrip("/") or DEFAULT_AI_BASE_URL
+        profiles.append({
+            "id": "default",
+            "name": as_text(stored.get("name") or "").strip()[:60] or model[:60],
+            "base_url": base_url,
+            "api_key": as_text(stored.get("api_key") or "").strip(),
+            "model": model,
+            "reasoning_effort": normalize_reasoning_effort(stored.get("reasoning_effort")),
+        })
+    active_id = as_text(stored.get("active_model") or stored.get("active_model_id") or "").strip()
+    if not any(p["id"] == active_id for p in profiles):
+        active_id = profiles[0]["id"]
+    return profiles, active_id
+
+
+def load_ai_config():
+    stored = _load_ai_config_file()
+    profiles, active_id = _normalize_stored_profiles(stored)
+    active = next((p for p in profiles if p["id"] == active_id), profiles[0])
+    base_url = as_text(os.environ.get("TELA_AI_BASE_URL") or active["base_url"] or DEFAULT_AI_BASE_URL).strip().rstrip("/")
+    api_key = as_text(os.environ.get("TELA_AI_API_KEY") or active["api_key"] or "").strip()
+    model = as_text(os.environ.get("TELA_AI_MODEL") or active["model"] or DEFAULT_AI_MODEL).strip()
     env_refs = os.environ.get("TELA_AI_REF_DIRS")
-    ref_dirs = normalize_ref_dirs(env_refs if env_refs is not None else cfg.get("ref_dirs"))
+    ref_dirs = normalize_ref_dirs(env_refs if env_refs is not None else stored.get("ref_dirs"))
     env_reason = os.environ.get("TELA_AI_REASONING_EFFORT")
     reasoning_effort = normalize_reasoning_effort(
-        env_reason if env_reason is not None else cfg.get("reasoning_effort")
+        env_reason if env_reason is not None else active["reasoning_effort"]
     )
     return {
         "base_url": base_url,
@@ -88,6 +139,8 @@ def load_ai_config():
         "model": model,
         "ref_dirs": ref_dirs,
         "reasoning_effort": reasoning_effort,
+        "model_id": active_id,
+        "profiles": profiles,
     }
 
 
@@ -103,6 +156,26 @@ def ai_status():
     from .ai_poselib import poselib_status
     cfg = load_ai_config()
     ref_status = inspect_ref_dirs(cfg["ref_dirs"])
+    active_id = cfg.get("model_id") or ""
+    models_out = []
+    for p in cfg.get("profiles") or []:
+        item = {
+            "id": p["id"],
+            "name": p["name"],
+            "model": p["model"],
+            "base_url": p["base_url"],
+            "api_key_hint": _mask_key(p["api_key"]),
+            "configured": bool(p["api_key"]),
+            "reasoning_effort": p["reasoning_effort"],
+        }
+        if p["id"] == active_id:
+            # 环境变量覆盖时，激活方案展示实际生效的值
+            item["model"] = cfg["model"]
+            item["base_url"] = cfg["base_url"]
+            item["configured"] = bool(cfg["api_key"])
+            item["api_key_hint"] = _mask_key(cfg["api_key"])
+            item["reasoning_effort"] = cfg["reasoning_effort"]
+        models_out.append(item)
     return {
         "configured": bool(cfg["api_key"]),
         "base_url": cfg["base_url"],
@@ -113,15 +186,19 @@ def ai_status():
         "poselib_status": poselib_status(),
         "reasoning_effort": cfg["reasoning_effort"],
         "style_presets": style_presets_info(),
+        "models": models_out,
+        "active_model_id": active_id,
     }
 
 
-def _load_ai_config_file():
-    try:
-        data = json.loads(AI_CONFIG_FILE.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except Exception:
-        return {}
+def _write_ai_config(profiles, active_id, ref_dirs):
+    cfg = {
+        "active_model": active_id,
+        "models": profiles,
+        "ref_dirs": ref_dirs,
+    }
+    AI_CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write_text(AI_CONFIG_FILE, json.dumps(cfg, ensure_ascii=False, indent=2) + "\n")
 
 
 def save_ai_config(data):
@@ -129,37 +206,113 @@ def save_ai_config(data):
         raise ValueError("请求格式不正确")
     with AI_CONFIG_LOCK:
         stored = _load_ai_config_file()
-        base_url = as_text(data.get("base_url") if "base_url" in data else (stored.get("base_url") or DEFAULT_AI_BASE_URL)).strip().rstrip("/")
-        if not base_url:
-            base_url = DEFAULT_AI_BASE_URL
-        if not re.match(r"^https?://", base_url, re.I):
-            raise ValueError("接口地址需以 http:// 或 https:// 开头")
-        model = as_text(data.get("model") if "model" in data else (stored.get("model") or DEFAULT_AI_MODEL)).strip()
-        if not model:
-            raise ValueError("模型名称不能为空")
-        if data.get("clear_api_key"):
-            api_key = ""
+        stored_profiles, stored_active = _normalize_stored_profiles(stored)
+        stored_by_id = {p["id"]: p for p in stored_profiles}
+
+        if isinstance(data.get("models"), list):
+            raw_models = data["models"][:20]
+            if not raw_models:
+                raise ValueError("请至少保留一个模型方案")
+            profiles = []
+            seen = set()
+            for idx, item in enumerate(raw_models):
+                if not isinstance(item, dict):
+                    raise ValueError(f"第 {idx + 1} 个模型方案格式不正确")
+                orig_id = as_text(item.get("id") or "").strip()
+                old = stored_by_id.get(orig_id) if (orig_id and orig_id not in seen) else None
+                pid = orig_id if (orig_id and orig_id not in seen) else _new_model_id()
+                while pid in seen:
+                    pid = _new_model_id()
+                seen.add(pid)
+                base_url = as_text(item.get("base_url") or "").strip().rstrip("/")
+                if not base_url:
+                    raise ValueError(f"第 {idx + 1} 个模型方案的接口地址不能为空")
+                if not re.match(r"^https?://", base_url, re.I):
+                    raise ValueError(f"第 {idx + 1} 个模型方案的接口地址需以 http:// 或 https:// 开头")
+                model = as_text(item.get("model") or "").strip()
+                if not model:
+                    raise ValueError(f"第 {idx + 1} 个模型方案的模型名称不能为空")
+                api_key = as_text(item.get("api_key") or "").strip()
+                if not api_key and old:
+                    api_key = old["api_key"]
+                if len(base_url) > 300 or len(model) > 120 or len(api_key) > 400:
+                    raise ValueError("配置内容过长")
+                profiles.append({
+                    "id": pid,
+                    "name": as_text(item.get("name") or "").strip()[:60] or model[:60],
+                    "base_url": base_url,
+                    "api_key": api_key,
+                    "model": model,
+                    "reasoning_effort": normalize_reasoning_effort(item.get("reasoning_effort")),
+                })
+            active_id = ""
+            try:
+                active_index = int(data.get("active_index"))
+            except (TypeError, ValueError):
+                active_index = -1
+            if 0 <= active_index < len(profiles):
+                active_id = profiles[active_index]["id"]
+            if not active_id:
+                want = as_text(data.get("active_model") or data.get("active_model_id") or "").strip()
+                if any(p["id"] == want for p in profiles):
+                    active_id = want
+                elif any(p["id"] == stored_active for p in profiles):
+                    active_id = stored_active
+                else:
+                    active_id = profiles[0]["id"]
         else:
-            api_key = as_text(data.get("api_key") or "").strip()
-            if not api_key:
-                api_key = as_text(stored.get("api_key") or "").strip()
-        if len(base_url) > 300 or len(model) > 120 or len(api_key) > 400:
-            raise ValueError("配置内容过长")
+            # 兼容旧版单模型字段请求：更新当前激活的方案
+            profiles = [dict(p) for p in stored_profiles]
+            active = next((p for p in profiles if p["id"] == stored_active), profiles[0])
+            base_url = as_text(data.get("base_url") if "base_url" in data else active["base_url"]).strip().rstrip("/")
+            if not base_url:
+                base_url = DEFAULT_AI_BASE_URL
+            if not re.match(r"^https?://", base_url, re.I):
+                raise ValueError("接口地址需以 http:// 或 https:// 开头")
+            model = as_text(data.get("model") if "model" in data else active["model"]).strip()
+            if not model:
+                raise ValueError("模型名称不能为空")
+            if data.get("clear_api_key"):
+                api_key = ""
+            else:
+                api_key = as_text(data.get("api_key") or "").strip() or active["api_key"]
+            if len(base_url) > 300 or len(model) > 120 or len(api_key) > 400:
+                raise ValueError("配置内容过长")
+            name = as_text(data.get("name") if "name" in data else active["name"]).strip()[:60] or model[:60]
+            reasoning_effort = normalize_reasoning_effort(
+                data.get("reasoning_effort") if "reasoning_effort" in data else active["reasoning_effort"]
+            )
+            active.update({
+                "name": name,
+                "base_url": base_url,
+                "api_key": api_key,
+                "model": model,
+                "reasoning_effort": reasoning_effort,
+            })
+            active_id = active["id"]
+
         ref_dirs = normalize_ref_dirs(data.get("ref_dirs")) if "ref_dirs" in data else normalize_ref_dirs(stored.get("ref_dirs"))
-        reasoning_effort = normalize_reasoning_effort(
-            data.get("reasoning_effort") if "reasoning_effort" in data else stored.get("reasoning_effort")
-        )
-        cfg = {
-            "base_url": base_url,
-            "api_key": api_key,
-            "model": model,
-            "ref_dirs": ref_dirs,
-            "reasoning_effort": reasoning_effort,
-        }
-        AI_CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write_text(AI_CONFIG_FILE, json.dumps(cfg, ensure_ascii=False, indent=2) + "\n")
-        log.info("AI 模型配置已保存: base_url=%s model=%s reasoning=%s api_key=%s ref_dirs=%s",
-                 base_url, model, reasoning_effort, _mask_key(api_key) or "未设置", ref_dirs)
+        _write_ai_config(profiles, active_id, ref_dirs)
+        active_profile = next((p for p in profiles if p["id"] == active_id), profiles[0])
+        log.info("AI 模型配置已保存: active=%s model=%s base_url=%s reasoning=%s api_key=%s 方案数=%d ref_dirs=%s",
+                 active_id, active_profile["model"], active_profile["base_url"],
+                 active_profile["reasoning_effort"], _mask_key(active_profile["api_key"]) or "未设置",
+                 len(profiles), ref_dirs)
+    return ai_status()
+
+
+def switch_ai_model(model_id):
+    pid = as_text(model_id).strip()
+    if not pid:
+        raise ValueError("请选择要切换的模型方案")
+    with AI_CONFIG_LOCK:
+        stored = _load_ai_config_file()
+        profiles, _active_id = _normalize_stored_profiles(stored)
+        target = next((p for p in profiles if p["id"] == pid), None)
+        if not target:
+            raise ValueError("模型方案不存在，请刷新后重试")
+        _write_ai_config(profiles, pid, normalize_ref_dirs(stored.get("ref_dirs")))
+        log.info("AI 模型已切换: id=%s model=%s base_url=%s", pid, target["model"], target["base_url"])
     return ai_status()
 
 

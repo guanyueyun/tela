@@ -45,11 +45,68 @@ function saveAiUseRefPref(val){
   try { localStorage.setItem(AI_REF_LIB_PREF_KEY, val ? "1" : "0"); } catch(e) {}
 }
 
+function renderAiModelSwitch(st){
+  const sel = $("#aiModelSwitch");
+  if (!sel) return;
+  const models = Array.isArray(st.models) ? st.models : [];
+  sel.innerHTML = "";
+  models.forEach(m => {
+    const o = document.createElement("option");
+    o.value = m.id || "";
+    const base = (m.model || "").trim();
+    const name = (m.name || "").trim();
+    const label = (name && base) ? (name === base ? base : `${name} · ${base}`) : (name || base || "未命名模型");
+    o.textContent = label + (m.configured === false ? "（未配 Key）" : "");
+    if (m.id === st.active_model_id) o.selected = true;
+    sel.appendChild(o);
+  });
+  if (!models.length) {
+    const o = document.createElement("option");
+    o.value = "";
+    o.textContent = st.configured ? (st.model || "未配置") : "未配置 API Key";
+    sel.appendChild(o);
+  }
+  sel.disabled = models.length <= 1;
+  const active = models.find(m => m.id === st.active_model_id);
+  const curLabel = active ? (active.model || active.name) : (st.model || "");
+  sel.title = (st.configured ? `当前模型：${curLabel}` : "未配置 API Key，请在「模型配置」中填写")
+    + (models.length > 1 ? "（点击切换模型）" : "");
+}
+
+async function switchAiModel(id){
+  if (!id) return;
+  const sel = $("#aiModelSwitch");
+  if (sel) sel.disabled = true;
+  try {
+    const res = await fetch("/api/ai/switch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id }),
+    });
+    const data = await res.json();
+    if (!res.ok || data.error) {
+      uiToast(data.error || "切换模型失败", "error");
+      if (_aiStatusInfo) renderAiModelSwitch(_aiStatusInfo);
+      return;
+    }
+    _aiStatusInfo = data;
+    renderAiModelSwitch(data);
+    await refreshAiHints();
+    const st = $("#aiStatus");
+    if (st) st.textContent = `已切换模型：${data.model || ""}`;
+    uiToast(`已切换模型：${data.model || ""}`, "ok");
+  } catch(e) {
+    uiToast("切换模型失败：" + e, "error");
+    if (_aiStatusInfo) renderAiModelSwitch(_aiStatusInfo);
+  } finally {
+    if (sel) sel.disabled = !(_aiStatusInfo && Array.isArray(_aiStatusInfo.models) && _aiStatusInfo.models.length > 1);
+  }
+}
+
 async function refreshAiHints(opts){
   const notifyMissing = !!(opts && opts.notifyMissing);
   const st = await loadAiStatus(true);
-  const hint = $("#aiModelHint");
-  if (hint) hint.textContent = st.configured ? `模型：${st.model}` : "未配置 API Key（ui/ai_config.json）";
+  renderAiModelSwitch(st);
   const dur = $("#aiDurHint");
   if (dur) dur.textContent = aiDurationText(currentFrames());
   const modeHint = $("#aiModeHint");
@@ -987,22 +1044,108 @@ function exportAiPromptJson(){
   uiToast(`已导出 7860 JSON（${segObjs.length} 段）`, "ok");
 }
 
-/* ---------- 模型配置 ---------- */
+/* ---------- 模型配置（支持多模型方案切换） ---------- */
+let _aiCfgState = null;
+
+function aiCfgModelLabel(m){
+  const base = ((m && m.model) || "").trim();
+  const name = ((m && m.name) || "").trim();
+  if (name && base) return name === base ? base : `${name} · ${base}`;
+  return name || base || "未命名方案";
+}
+
+function renderAiCfgModelSelect(){
+  const sel = $("#aiCfgModelSelect");
+  if (!sel || !_aiCfgState) return;
+  sel.innerHTML = "";
+  _aiCfgState.models.forEach((m, idx) => {
+    const o = document.createElement("option");
+    o.value = String(idx);
+    const hasKey = !!(m.has_key || m.api_key);
+    o.textContent = aiCfgModelLabel(m) + (hasKey ? "" : "（未配 Key）");
+    sel.appendChild(o);
+  });
+  sel.value = String(_aiCfgState.active);
+}
+
+function syncAiCfgFormToState(){
+  if (!_aiCfgState) return;
+  const cur = _aiCfgState.models[_aiCfgState.active];
+  if (!cur) return;
+  const nameEl = $("#aiCfgName"), baseEl = $("#aiCfgBaseUrl"), modelEl = $("#aiCfgModel");
+  const reasonEl = $("#aiCfgReasoning"), keyEl = $("#aiCfgKey");
+  if (nameEl) cur.name = nameEl.value.trim();
+  if (baseEl) cur.base_url = baseEl.value.trim();
+  if (modelEl) cur.model = modelEl.value.trim();
+  if (reasonEl) cur.reasoning_effort = reasonEl.value;
+  if (keyEl && keyEl.value.trim()) cur.api_key = keyEl.value.trim();
+  renderAiCfgModelSelect();
+}
+
+function loadAiCfgProfile(idx){
+  if (!_aiCfgState) return;
+  const models = _aiCfgState.models;
+  if (!models.length) return;
+  const i = Math.max(0, Math.min(models.length - 1, idx));
+  _aiCfgState.active = i;
+  const m = models[i];
+  const sel = $("#aiCfgModelSelect");
+  if (sel) sel.value = String(i);
+  const nameEl = $("#aiCfgName"), baseEl = $("#aiCfgBaseUrl"), modelEl = $("#aiCfgModel");
+  if (nameEl) nameEl.value = m.name || "";
+  if (baseEl) baseEl.value = m.base_url || "";
+  if (modelEl) modelEl.value = m.model || "";
+  const reasonSel = $("#aiCfgReasoning");
+  if (reasonSel) {
+    const rv = m.reasoning_effort || "auto";
+    reasonSel.value = Array.from(reasonSel.options).some(o => o.value === rv) ? rv : "auto";
+  }
+  const keyInp = $("#aiCfgKey");
+  if (keyInp) {
+    keyInp.value = "";
+    keyInp.placeholder = m.has_key ? "留空表示不修改已保存的 Key" : "请输入 API Key";
+  }
+  const keyHint = $("#aiCfgKeyHint");
+  if (keyHint) {
+    if (m.has_key) keyHint.textContent = `当前已保存：${m.api_key_hint || "已配置"}`;
+    else if (m.api_key) keyHint.textContent = "已填写新的 API Key（保存后生效）";
+    else keyHint.textContent = "当前未配置 API Key";
+  }
+  const delBtn = $("#btnAiCfgDelete");
+  if (delBtn) delBtn.disabled = models.length <= 1;
+}
+
 async function openAiConfigModal(focusField){
   const status = $("#aiCfgStatus");
   if (status) status.textContent = "";
-  const keyInp = $("#aiCfgKey");
-  keyInp.value = "";
   const st = await loadAiStatus(true);
-  $("#aiCfgBaseUrl").value = st.base_url || "";
-  $("#aiCfgModel").value = st.model || "";
-  const reasonSel = $("#aiCfgReasoning");
-  if (reasonSel) {
-    const rv = st.reasoning_effort || "auto";
-    reasonSel.value = Array.from(reasonSel.options).some(o => o.value === rv) ? rv : "auto";
+  const models = (Array.isArray(st.models) ? st.models : []).map(m => ({
+    id: m.id || "",
+    name: m.name || "",
+    base_url: m.base_url || "",
+    model: m.model || "",
+    reasoning_effort: m.reasoning_effort || "auto",
+    api_key: "",
+    has_key: !!m.configured,
+    api_key_hint: m.api_key_hint || "",
+  }));
+  if (!models.length) {
+    models.push({
+      id: "",
+      name: "",
+      base_url: st.base_url || "",
+      model: st.model || "",
+      reasoning_effort: st.reasoning_effort || "auto",
+      api_key: "",
+      has_key: !!st.configured,
+      api_key_hint: st.api_key_hint || "",
+    });
   }
-  $("#aiCfgKeyHint").textContent = st.configured ? `当前已保存：${st.api_key_hint || "已配置"}` : "当前未配置 API Key";
-  keyInp.placeholder = st.configured ? "留空表示不修改已保存的 Key" : "请输入 API Key";
+  let activeIdx = models.findIndex(m => m.id === st.active_model_id);
+  if (activeIdx < 0) activeIdx = 0;
+  _aiCfgState = { models, active: activeIdx };
+  renderAiCfgModelSelect();
+  loadAiCfgProfile(activeIdx);
   const refTa = $("#aiCfgRefDirs");
   if (refTa) refTa.value = (st.ref_dirs || []).join("\n");
   const refHint = $("#aiCfgRefHint");
@@ -1032,18 +1175,82 @@ function closeAiConfigModal(){
   if (m) m.classList.remove("open");
 }
 
+function aiCfgNewProfile(){
+  if (!_aiCfgState) return;
+  syncAiCfgFormToState();
+  const cur = _aiCfgState.models[_aiCfgState.active] || {};
+  _aiCfgState.models.push({
+    id: "",
+    name: "",
+    base_url: cur.base_url || "https://api.initapi.ai/v1",
+    model: "",
+    reasoning_effort: cur.reasoning_effort || "auto",
+    api_key: "",
+    has_key: false,
+    api_key_hint: "",
+  });
+  _aiCfgState.active = _aiCfgState.models.length - 1;
+  renderAiCfgModelSelect();
+  loadAiCfgProfile(_aiCfgState.active);
+  const nameEl = $("#aiCfgName");
+  if (nameEl) nameEl.focus();
+}
+
+async function aiCfgDeleteProfile(){
+  if (!_aiCfgState) return;
+  if (_aiCfgState.models.length <= 1) {
+    uiToast("至少保留一个模型方案", "warn");
+    return;
+  }
+  syncAiCfgFormToState();
+  const i = _aiCfgState.active;
+  const label = aiCfgModelLabel(_aiCfgState.models[i]);
+  const ok = await uiConfirm({
+    title: "删除模型方案",
+    desc: `确定删除模型方案「${label}」吗？`,
+    danger: true,
+    okText: "删除",
+  });
+  if (!ok) return;
+  _aiCfgState.models.splice(i, 1);
+  _aiCfgState.active = Math.max(0, Math.min(i, _aiCfgState.models.length - 1));
+  renderAiCfgModelSelect();
+  loadAiCfgProfile(_aiCfgState.active);
+}
+
 async function saveAiConfig(){
   if (_aiCfgSaving) return;
-  const base_url = $("#aiCfgBaseUrl").value.trim();
-  const model = $("#aiCfgModel").value.trim();
-  const api_key = $("#aiCfgKey").value.trim();
-  const reasonSel = $("#aiCfgReasoning");
-  const reasoning_effort = reasonSel ? reasonSel.value : "auto";
+  if (!_aiCfgState || !_aiCfgState.models.length) { uiToast("请先配置模型方案", "warn"); return; }
+  syncAiCfgFormToState();
+  const models = _aiCfgState.models;
+  for (let i = 0; i < models.length; i++) {
+    const m = models[i];
+    const label = aiCfgModelLabel(m);
+    if (!m.base_url) {
+      loadAiCfgProfile(i);
+      uiToast(`请为「${label}」填写接口地址`, "warn");
+      return;
+    }
+    if (!/^https?:\/\//i.test(m.base_url)) {
+      loadAiCfgProfile(i);
+      uiToast(`「${label}」的接口地址需以 http:// 或 https:// 开头`, "warn");
+      return;
+    }
+    if (!m.model) {
+      loadAiCfgProfile(i);
+      uiToast(`请为「${label}」填写模型名称`, "warn");
+      return;
+    }
+    if (!m.has_key && !m.api_key) {
+      loadAiCfgProfile(i);
+      const keyInp = $("#aiCfgKey");
+      if (keyInp) keyInp.focus();
+      uiToast(`请为「${label}」填写 API Key`, "warn");
+      return;
+    }
+  }
   const refTa = $("#aiCfgRefDirs");
   const ref_dirs = refTa ? refTa.value.split(/\r?\n/).map(s => s.trim()).filter(Boolean) : [];
-  if (!base_url) { uiToast("请填写接口地址", "warn"); return; }
-  if (!/^https?:\/\//i.test(base_url)) { uiToast("接口地址需以 http:// 或 https:// 开头", "warn"); return; }
-  if (!model) { uiToast("请填写模型名称", "warn"); return; }
   _aiCfgSaving = true;
   const btn = $("#btnAiCfgSave"), status = $("#aiCfgStatus");
   if (btn) btn.disabled = true;
@@ -1052,7 +1259,19 @@ async function saveAiConfig(){
     const res = await fetch("/api/ai/config", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ base_url, model, api_key, ref_dirs, reasoning_effort }),
+      body: JSON.stringify({
+        models: models.map(m => ({
+          id: m.id || "",
+          name: (m.name || "").trim() || (m.model || "").trim(),
+          base_url: (m.base_url || "").trim(),
+          model: (m.model || "").trim(),
+          reasoning_effort: m.reasoning_effort || "auto",
+          api_key: m.api_key || "",
+        })),
+        active_index: _aiCfgState.active,
+        active_model: (models[_aiCfgState.active] && models[_aiCfgState.active].id) || "",
+        ref_dirs,
+      }),
     });
     const data = await res.json();
     if (data.error) {
@@ -1079,7 +1298,6 @@ function initAiPrompt(){
   const modal = $("#aiPromptModal");
   if (!modal) return;
   $("#btnAiClose").onclick = closeAiPromptModal;
-  modal.onclick = e => { if (e.target.id === "aiPromptModal") closeAiPromptModal(); };
   const cancelBtn = $("#btnAiCancel");
   if (cancelBtn) cancelBtn.onclick = closeAiPromptModal;
   const backBtn = $("#btnAiBack");
@@ -1116,12 +1334,24 @@ function initAiPrompt(){
   if (genGlobalBtn) genGlobalBtn.onclick = () => runAiDescribe("global");
   const cfgBtn = $("#btnAiConfig");
   if (cfgBtn) cfgBtn.onclick = openAiConfigModal;
+  const modelSwitch = $("#aiModelSwitch");
+  if (modelSwitch) modelSwitch.onchange = () => switchAiModel(modelSwitch.value);
   const cfgModal = $("#aiConfigModal");
   if (cfgModal) {
     $("#btnAiCfgClose").onclick = closeAiConfigModal;
     $("#btnAiCfgCancel").onclick = closeAiConfigModal;
-    cfgModal.onclick = e => { if (e.target.id === "aiConfigModal") closeAiConfigModal(); };
     $("#btnAiCfgSave").onclick = saveAiConfig;
+    const cfgModelSel = $("#aiCfgModelSelect");
+    if (cfgModelSel) cfgModelSel.onchange = () => {
+      if (!_aiCfgState) return;
+      const next = parseInt(cfgModelSel.value, 10);
+      syncAiCfgFormToState();
+      loadAiCfgProfile(Number.isFinite(next) ? next : 0);
+    };
+    const newProfileBtn = $("#btnAiCfgNew");
+    if (newProfileBtn) newProfileBtn.onclick = aiCfgNewProfile;
+    const delProfileBtn = $("#btnAiCfgDelete");
+    if (delProfileBtn) delProfileBtn.onclick = aiCfgDeleteProfile;
   }
   loadAiStatus();
 }

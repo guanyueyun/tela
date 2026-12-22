@@ -306,7 +306,6 @@ function initAiGlobalHistory(){
   if (!modal) return;
   const closeBtn = $("#btnAiGhClose");
   if (closeBtn) closeBtn.onclick = closeAiGlobalHistoryModal;
-  modal.onclick = e => { if (e.target.id === "aiGlobalHistoryModal") closeAiGlobalHistoryModal(); };
   const saveBtn = $("#btnAiGhSaveCur");
   if (saveBtn) saveBtn.onclick = saveCurrentAiGlobalToHistory;
   const clearBtn = $("#btnAiGhClear");

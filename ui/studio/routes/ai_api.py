@@ -10,7 +10,7 @@ from ..ai_history import (
     update_global_history,
 )
 from ..ai_poselib import match_ai_poses
-from ..ai_prompt import ai_status, generate_ai_descriptions, generate_ai_prompt, save_ai_config
+from ..ai_prompt import ai_status, generate_ai_descriptions, generate_ai_prompt, save_ai_config, switch_ai_model
 
 
 def handle_get_ai_status(handler, path, parsed, qs, body):
@@ -25,6 +25,21 @@ def handle_post_ai_config(handler, path, parsed, qs, body):
         return
     try:
         status = save_ai_config(data)
+    except ValueError as e:
+        handler.send_json({"error": str(e)}, 400)
+        return
+    payload = {"ok": True}
+    payload.update(status)
+    handler.send_json(payload)
+
+
+def handle_post_ai_switch(handler, path, parsed, qs, body):
+    """POST /api/ai/switch"""
+    data = handler.read_json_dict(body)
+    if data is None:
+        return
+    try:
+        status = switch_ai_model(data.get("id"))
     except ValueError as e:
         handler.send_json({"error": str(e)}, 400)
         return
@@ -160,6 +175,7 @@ POST_ROUTES = {
     "/api/ai/describe": handle_post_ai_describe,
     "/api/ai/match-poses": handle_post_ai_match_poses,
     "/api/ai/config": handle_post_ai_config,
+    "/api/ai/switch": handle_post_ai_switch,
     "/api/ai/global-history": handle_post_ai_global_history,
     "/api/ai/global-history/update": handle_post_ai_global_history_update,
     "/api/ai/global-history/delete": handle_post_ai_global_history_delete,

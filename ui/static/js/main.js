@@ -49,7 +49,6 @@ async function init(){
   $("#btnPromptModalClose").onclick = closePromptModal;
   $("#btnPromptModalCancel").onclick = closePromptModal;
   $("#btnPromptModalApply").onclick = applyPromptModal;
-  $("#promptModal").onclick = e => { if (e.target.id === "promptModal") closePromptModal(); };
 
   // 图片隐藏/显示
   applyPhotoVisibility();
@@ -68,11 +67,9 @@ async function init(){
   };
   $("#btnPoseLib").onclick = () => openPoseModal();
   $("#btnPoseModalClose").onclick = closePoseModal;
-  $("#poseModal").onclick = e => { if (e.target.id === "poseModal") closePoseModal(); };
   // 单段参考图选择（逐段续写）
   $("#btnSegPhotoClose").onclick = closeSegPhotoModal;
   $("#btnSegPhotoDone").onclick = closeSegPhotoModal;
-  $("#segPhotoModal").onclick = e => { if (e.target.id === "segPhotoModal") closeSegPhotoModal(); };
   $("#btnSegPhotoClear").onclick = () => {
     if (!state.segPick) return;
     state.segmentPhotos[state.segPick.seg] = [];
@@ -101,7 +98,6 @@ async function init(){
   // 参考图片批量管理
   $("#btnPhotoManage").onclick = openPhotoModal;
   $("#btnPhotoModalClose").onclick = closePhotoModal;
-  $("#photoModal").onclick = e => { if (e.target.id === "photoModal") closePhotoModal(); };
   $("#mgrSearch").oninput = () => { state.mgrKeyword = $("#mgrSearch").value; renderMgrGrid(); };
   $("#mgrSelectAll").onchange = () => {
     const list = mgrFiltered();
@@ -123,7 +119,6 @@ async function init(){
   }
   // 替换参考图弹窗
   $("#btnReplaceClose").onclick = closeReplaceModal;
-  $("#replaceModal").onclick = e => { if (e.target.id === "replaceModal") closeReplaceModal(); };
   $("#btnReplaceUpload").onclick = () => { const inp = $("#replaceFileInput"); inp.value = ""; inp.click(); };
   $("#replaceFileInput").onchange = () => {
     const f = $("#replaceFileInput").files && $("#replaceFileInput").files[0];
@@ -132,7 +127,6 @@ async function init(){
   // 分类设置弹窗
   $("#btnCatModalClose").onclick = closeCatModal;
   $("#btnCatCancel").onclick = closeCatModal;
-  $("#catModal").onclick = e => { if (e.target.id === "catModal") closeCatModal(); };
   $("#btnCatAdd").onclick = () => addCatFromModal();
   $("#catNewName").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); addCatFromModal(); } };
   $("#btnCatSave").onclick = saveCatModal;
@@ -140,7 +134,6 @@ async function init(){
   // 新增 / 编辑分类弹框
   $("#btnCatEditClose").onclick = closeCatEditModal;
   $("#btnCatEditCancel").onclick = closeCatEditModal;
-  $("#catEditModal").onclick = e => { if (e.target.id === "catEditModal") closeCatEditModal(); };
   $("#catEditInput").oninput = () => { $("#catEditErr").textContent = ""; updateCatEditCounter(); };
   $("#catEditInput").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); submitCatEditModal(); } };
   $("#btnCatEditSave").onclick = submitCatEditModal;
@@ -156,7 +149,6 @@ async function init(){
   $("#btnMgrAddToCat").onclick = () => { if (state.mgrCatFilter && state.mgrCatFilter !== "__none__") openCatAddImgModal(state.mgrCatFilter); };
   $("#btnCatAddImgClose").onclick = closeCatAddImgModal;
   $("#btnCatAddImgCancel").onclick = closeCatAddImgModal;
-  $("#catAddImgModal").onclick = e => { if (e.target.id === "catAddImgModal") closeCatAddImgModal(); };
   $("#btnCatAddImgConfirm").onclick = confirmCatAddImg;
   document.querySelectorAll("#catAddScope .chip").forEach(c => c.onclick = () => {
     if (!state.catAddImg) return;
@@ -182,13 +174,11 @@ async function init(){
   // 通用输入弹框
   $("#btnInputModalClose").onclick = () => closeInputModal(null);
   $("#btnInputModalCancel").onclick = () => closeInputModal(null);
-  $("#inputModal").onclick = e => { if (e.target.id === "inputModal") closeInputModal(null); };
   $("#btnInputModalOk").onclick = () => closeInputModal($("#inputModalField").value);
   $("#inputModalField").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); closeInputModal($("#inputModalField").value); } };
   // 自定义删除 / 确认弹框
   $("#btnConfirmClose").onclick = () => closeConfirmModal(false);
   $("#btnConfirmCancel").onclick = () => closeConfirmModal(false);
-  $("#confirmModal").onclick = e => { if (e.target.id === "confirmModal") closeConfirmModal(false); };
   $("#btnConfirmOk").onclick = () => closeConfirmModal(true);
   const mgrDrop = $("#mgrDrop");
   mgrDrop.onclick = () => mgrInput.click();
@@ -245,17 +235,14 @@ async function init(){
   });
   $("#btnImportWarnClose").onclick = closeImportWarnModal;
   $("#btnImportWarnOk").onclick = closeImportWarnModal;
-  $("#importWarnModal").onclick = e => { if (e.target.id === "importWarnModal") closeImportWarnModal(); };
   $("#btnQueueStart").onclick = startQueueNow;
   $("#btnQPromptClose").onclick = closeQueuePromptModal;
   $("#btnQPromptCancel").onclick = closeQueuePromptModal;
   $("#btnQPromptSave").onclick = saveQueuePromptModal;
-  $("#qPromptModal").onclick = e => { if (e.target.id === "qPromptModal") closeQueuePromptModal(); };
 
   // 历史记录查看/编辑提示词、保存、导入与继续/再生成弹窗
   $("#btnHpClose").onclick = () => closeHistoryPromptModal(false);
   $("#btnHpClose2").onclick = () => closeHistoryPromptModal(false);
-  $("#histPromptModal").onclick = e => { if (e.target.id === "histPromptModal") closeHistoryPromptModal(false); };
   $("#btnHpAddSeg").onclick = () => {
     if (!_hpData || _hpData.kind !== "chain" || _hpSegs.length >= 20) return;
     const nextIdx = _hpSegs.length + 1;
@@ -327,7 +314,6 @@ async function init(){
   $("#btnTemplateModalClose2").onclick = closeTemplateModal;
   $("#btnTemplateCopy").onclick = copyTemplateText;
   $("#btnTemplateDownload").onclick = () => { const a = document.createElement("a"); a.href = "/prompt_import_template.txt"; a.download = "提示词导入模板.txt"; document.body.appendChild(a); a.click(); a.remove(); };
-  $("#templateModal").onclick = e => { if (e.target.id === "templateModal") closeTemplateModal(); };
 
   // 查看 JSON 模板示例与书写建议
   $("#btnPromptJsonView").onclick = openJsonModal;
@@ -335,7 +321,6 @@ async function init(){
   $("#btnJsonModalClose2").onclick = closeJsonModal;
   $("#btnJsonCopy").onclick = copyJsonTemplate;
   $("#btnJsonDownload").onclick = () => { const a = document.createElement("a"); a.href = "/prompt_import_template.json"; a.download = "提示词导入示例.json"; document.body.appendChild(a); a.click(); a.remove(); };
-  $("#jsonModal").onclick = e => { if (e.target.id === "jsonModal") closeJsonModal(); };
 
   // 时长
   document.querySelectorAll("#durChips .chip").forEach(c => c.onclick = () => {
@@ -374,7 +359,6 @@ async function init(){
   $("#btnSegApplyMainClose").onclick = closeSegApplyMainModal;
   $("#btnSegApplyMainCancel").onclick = closeSegApplyMainModal;
   $("#btnSegApplyMainConfirm").onclick = applySegApplyMainModal;
-  $("#segApplyMainModal").onclick = e => { if (e.target.id === "segApplyMainModal") closeSegApplyMainModal(); };
   document.querySelectorAll("#samModeChips .chip").forEach(c => c.onclick = () => {
     if (!_samState) return;
     _samState.mode = c.dataset.samMode === "prepend" ? "prepend" : "replace";

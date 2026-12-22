@@ -115,7 +115,6 @@ function initPhotoPreview(){
     openPreviewBy(btn.dataset.pvKind, btn.dataset.pvPath);
   }, true);
   $("#btnPvClose").onclick = closePhotoPreview;
-  modal.onclick = e => { if (e.target.id === "photoPreviewModal") closePhotoPreview(); };
   $("#btnPvPrev").onclick = () => stepPhotoPreview(-1);
   $("#btnPvNext").onclick = () => stepPhotoPreview(1);
   $("#pvImg").onclick = () => {

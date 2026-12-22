@@ -699,7 +699,7 @@
 <div class="modal-mask" id="aiPromptModal">
   <div class="modal ai-modal">
     <div class="modal-head">
-      <h4 class="ai-head-title"><span>AI 生成提示词</span><span class="ai-model-chip" id="aiModelHint"></span></h4>
+      <h4 class="ai-head-title"><span>AI 生成提示词</span><select id="aiModelSwitch" class="ai-model-select" title="切换当前使用的 AI 模型"></select></h4>
       <div class="ai-head-acts">
         <button class="link-btn" id="btnAiConfig">模型配置</button>
         <button class="link-btn" id="btnAiClose">关闭</button>
@@ -814,8 +814,16 @@
   <div class="modal" style="width:min(560px,96vw)">
     <div class="modal-head"><h4>AI 模型配置</h4><button class="link-btn" id="btnAiCfgClose">关闭</button></div>
     <div class="modal-body">
-      <div class="hintline" style="margin-bottom:10px">配置保存在本地 <code>ui/ai_config.json</code>（不会提交到仓库）；若设置了环境变量 TELA_AI_*，环境变量优先。</div>
-      <div class="label"><span>接口地址</span></div>
+      <div class="hintline" style="margin-bottom:10px">配置保存在本地 <code>ui/ai_config.json</code>（不会提交到仓库）；若设置了环境变量 TELA_AI_*，环境变量优先。可保存多个模型方案，在生成弹窗右上角随时切换。</div>
+      <div class="label"><span>模型方案</span></div>
+      <div class="ai-cfg-model-row">
+        <select id="aiCfgModelSelect" class="ai-cfg-input"></select>
+        <button type="button" class="btn gray small" id="btnAiCfgNew">新建</button>
+        <button type="button" class="btn gray small" id="btnAiCfgDelete">删除</button>
+      </div>
+      <div class="label" style="margin-top:10px"><span>方案名称（显示在切换列表）</span></div>
+      <input type="text" id="aiCfgName" class="ai-cfg-input" spellcheck="false" placeholder="例如：DeepSeek 日常 / Gemini 长上下文 / 本地模型">
+      <div class="label" style="margin-top:10px"><span>接口地址</span></div>
       <input type="text" id="aiCfgBaseUrl" class="ai-cfg-input" spellcheck="false" placeholder="https://api.initapi.ai/v1">
       <div class="label" style="margin-top:10px"><span>API Key</span></div>
       <input type="password" id="aiCfgKey" class="ai-cfg-input" autocomplete="off" spellcheck="false" placeholder="留空表示不修改已保存的 Key">

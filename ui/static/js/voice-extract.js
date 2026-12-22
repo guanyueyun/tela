@@ -314,7 +314,6 @@ function initVoiceExtract(){
   if (openBtn) openBtn.onclick = openVoiceExtractModal;
   $("#btnVoiceExtractClose").onclick = closeVoiceExtractModal;
   $("#btnVoiceExtractCancel").onclick = closeVoiceExtractModal;
-  modal.onclick = e => { if (e.target.id === "voiceExtractModal") closeVoiceExtractModal(); };
   document.querySelectorAll("#voiceExtractModeChips [data-ve-mode]").forEach(btn => {
     btn.onclick = () => switchVeMode(btn.dataset.veMode);
   });
