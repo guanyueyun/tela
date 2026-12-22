@@ -66,7 +66,7 @@ header{
 
 /* 主工作区容器 */
 main{
-  grid-template-columns:468px minmax(0,1fr);
+  grid-template-columns:640px minmax(0,1fr);
   gap:18px;
   padding:16px 22px 18px;
   height:calc(100vh - 60px);
@@ -392,7 +392,7 @@ body.job-running .drop-thumb .acts{backdrop-filter:none}
   box-shadow:0 18px 48px rgba(0,0,0,.58), inset 0 1px 0 rgba(255,255,255,.06);
 }
 
-@media (max-width:1240px){ main{grid-template-columns:430px minmax(0,1fr)} }
+@media (max-width:1240px){ main{grid-template-columns:560px minmax(0,1fr)} }
 @media (max-width:1020px){
   header{height:auto;min-height:58px;padding:10px 16px}
   main{grid-template-columns:1fr;height:auto}

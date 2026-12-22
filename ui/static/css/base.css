@@ -26,7 +26,7 @@ header{display:flex;align-items:center;gap:14px;padding:14px 22px;border-bottom:
 .dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:6px;background:var(--ok);box-shadow:0 0 8px var(--ok)}
 .dot.bad{background:var(--err);box-shadow:0 0 8px var(--err)}
 
-main{display:grid;grid-template-columns:400px minmax(0,1fr);gap:18px;padding:18px 22px 26px;width:100%;align-items:start}
+main{display:grid;grid-template-columns:600px minmax(0,1fr);gap:18px;padding:18px 22px 26px;width:100%;align-items:start}
 @media (max-width:1080px){ main{grid-template-columns:1fr} }
 
 .card{background:linear-gradient(180deg,var(--panel),#10141d);border:1px solid var(--line);border-radius:var(--radius);padding:16px}
