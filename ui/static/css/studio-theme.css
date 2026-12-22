@@ -485,4 +485,6 @@ body.job-running .photo-lib .photo-item .pacts{backdrop-filter:none}
 
 /* ========== 弹窗分片挂载与加载错误提示 ========== */
 #modalsRoot{display:contents}
-.partials-error{margin:24px auto;max-width:680px;padding:14px 18px;border-radius:12px;border:1px solid rgba(255,92,122,.45);background:rgba(255,92,122,.12);color:#ffb3c1;font-size:13px;line-height:1.65;text-align:center}
+.partials-error{margin:24px auto;max-width:680px;padding:14px 18px;border-radius:12px;border:1px solid rgba(255,92,122,.45);background:rgba(255,92,122,.12);color:#ffb3c1;font-size:13px;line-height:1.65;text-align:center;display:flex;flex-direction:column;align-items:center;gap:10px}
+.partials-error-msg{max-width:100%}
+.partials-retry-btn{flex:none;min-width:96px;margin:0}
