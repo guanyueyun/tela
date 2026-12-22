@@ -528,8 +528,9 @@ body.job-running .photo-lib .photo-item .pacts{backdrop-filter:none}
 #photoModal .mgr-item .info .nm{font-size:12px;color:#e6eefc;font-weight:500}
 #photoModal .mgr-item .mgr-cats{margin-top:4px}
 #photoModal .mgr-item .mgr-voice{margin-top:3px}
-#photoModal .mgr-acts{gap:4px;padding:0 8px 9px}
-#photoModal .mgr-acts button{height:26px;padding:0;font-size:11px;border-radius:7px}
+#photoModal .mgr-acts{gap:3px;padding:0 8px 9px}
+#photoModal .mgr-acts button{height:26px;min-width:0;padding:0;font-size:10.5px;border-radius:7px;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center}
+#photoModal .mgr-acts button[data-act="pose"],#photoModal .mgr-acts button.pose-on{flex:1.6}
 #photoModal .mgr-empty{padding:48px 12px;grid-column:1/-1}
 #photoModal.modal-fullscreen .mgr-top{padding:14px 24px 10px}
 #photoModal.modal-fullscreen .mgr-grid{padding:16px 24px 22px;gap:14px;grid-template-columns:repeat(auto-fill,minmax(210px,1fr))}
