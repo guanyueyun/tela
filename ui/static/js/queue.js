@@ -54,13 +54,12 @@ function renderQueueList(data){
   const qbox = $("#queueList"), tbox = $("#trashList");
   if (!qbox || !tbox) return;
   const qc = $("#queueCount"), tc = $("#trashCount");
-  const setTxt = (el, txt) => { if (el && el.textContent !== txt) el.textContent = txt; };
-  setTxt(qc, q.length ? `（${q.length} 个等待中${state.running ? "" : " · 点击右侧按钮开始执行"}）` : "");
-  setTxt(tc, tr.length ? `（${tr.length} 个已删除）` : "");
+  setElText(qc, q.length ? `（${q.length} 个等待中${state.running ? "" : " · 点击右侧按钮开始执行"}）` : "");
+  setElText(tc, tr.length ? `（${tr.length} 个已删除）` : "");
   updateQueueStartBtn();
   const qb = $("#queueTabBadge"), tb = $("#trashTabBadge");
-  setTxt(qb, q.length ? String(q.length) : "");
-  setTxt(tb, tr.length ? String(tr.length) : "");
+  setElText(qb, q.length ? String(q.length) : "");
+  setElText(tb, tr.length ? String(tr.length) : "");
   const qSig = JSON.stringify(q), tSig = JSON.stringify(tr);
   if (state._queueSig === qSig && state._trashSig === tSig) return;
   state._queueSig = qSig;

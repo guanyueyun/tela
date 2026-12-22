@@ -205,10 +205,6 @@ function renderExtendSources(){
   updateChainUI();
   if (playerState.current) updateExtendActionBtn(playerState.current.name);
 }
-function setElText(el, text){
-  if (el && el.textContent !== text) el.textContent = text;
-}
-
 function updateButtons(){
   const run = state.running;
   $("#btnRender").disabled = false;
@@ -388,9 +384,9 @@ function renderJobLog(job){
   const overlap = shown.length ? findLogOverlap(shown, lines) : 0;
   const nearBottom = (log.scrollHeight - log.scrollTop - log.clientHeight) < 42;
   if (overlap === 0) {
+    while (log.firstChild) log.removeChild(log.firstChild);
     const frag = document.createDocumentFragment();
     appendLogLines(frag, lines, false);
-    log.textContent = "";
     log.appendChild(frag);
     state.logShown = lines.slice();
     state.logDomCount = lines.length;
