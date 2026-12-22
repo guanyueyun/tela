@@ -511,6 +511,20 @@ function buildCombinedAiResult(segs, modelName){
 }
 
 // 刷新分段卡片上的结果状态（已生成 · 查看 / 已应用）与底部「查看生成结果」按钮
+function updateAiDirectApplyBtn(){
+  const btn = $("#btnAiApplyAllDirect");
+  if (!btn) return;
+  const keys = Object.keys(_aiResultCache).filter(k => _aiResultCache[k] && String(_aiResultCache[k].text || "").trim());
+  const has = keys.length > 0;
+  btn.hidden = !has;
+  const busy = _aiGenerating || _aiDescribing || _aiPreparing || (typeof _aiMatchingPoses !== "undefined" && _aiMatchingPoses);
+  btn.disabled = !!busy;
+  if (!has) return;
+  const allOpt = keys.every(k => _aiResultCache[k].optimize);
+  btn.textContent = allOpt ? "应用全部优化结果" : "应用全部结果";
+  btn.title = `跳过结果预览，直接把 ${keys.length} 个已${allOpt ? "优化" : "生成"}结果写回主界面提示词（会先弹窗确认）`;
+}
+
 function updateAiResultIndicators(){
   const keys = Object.keys(_aiResultCache);
   const viewBtn = $("#btnAiViewResult");
@@ -518,6 +532,7 @@ function updateAiResultIndicators(){
     const has = keys.length > 0;
     viewBtn.hidden = !has;
   }
+  updateAiDirectApplyBtn();
   updateAiRetryFailedBtn();
   document.querySelectorAll("#aiSegList [data-ai-seg-result]").forEach(el => {
     const i = el.dataset.aiSegResult;
@@ -697,12 +712,13 @@ function collectAiPayload(target){
 
 function setAiBusyUI(busy){
   const dis = !!busy;
-  ["#btnAiGenerate", "#btnAiRetryFailed", "#btnAiMatchPoses", "#btnAiGenDescs", "#btnAiOptimizeAll", "#btnAiGenGlobal", "#btnAiRegenerate", "#btnAiApply", "#btnAiReset"].forEach(sel => {
+  ["#btnAiGenerate", "#btnAiRetryFailed", "#btnAiMatchPoses", "#btnAiGenDescs", "#btnAiOptimizeAll", "#btnAiGenGlobal", "#btnAiRegenerate", "#btnAiApply", "#btnAiApplyAllDirect", "#btnAiReset"].forEach(sel => {
     const el = $(sel);
     if (el) el.disabled = dis;
   });
   document.querySelectorAll("#aiSegList [data-ai-gen-seg], #aiSegList [data-ai-desc-seg], #aiSegList [data-ai-pose-seg], #aiSegList [data-ai-opt-seg]").forEach(b => { b.disabled = dis; });
   if (!dis && typeof updateAiOptimizeAllBtn === "function") updateAiOptimizeAllBtn();
+  if (!dis && typeof updateAiDirectApplyBtn === "function") updateAiDirectApplyBtn();
 }
 
 function setAiGeneratingBusy(busy, target, optimize){
@@ -1257,6 +1273,82 @@ function applyAiPromptResult(){
   uiToast(`已应用到第 ${k} 段提示词，可继续编辑其他段` + (vcSeg ? "（参考音色渲染时自动注入）" : ""), "ok");
 }
 
+async function applyAllAiResultsDirect(){
+  const busy = _aiGenerating || _aiDescribing || _aiPreparing || (typeof _aiMatchingPoses !== "undefined" && _aiMatchingPoses);
+  if (busy) return;
+  const keys = Object.keys(_aiResultCache).filter(k => _aiResultCache[k] && String(_aiResultCache[k].text || "").trim());
+  if (!keys.length) { uiToast("暂无可应用的生成结果", "warn"); return; }
+  const allRes = (_aiResultCache["all"] && String(_aiResultCache["all"].text || "").trim()) ? _aiResultCache["all"] : null;
+  let segTexts = [];
+  if (allRes) {
+    const parsed = parseImportedPrompt(allRes.text, "AI生成提示词.txt");
+    const segs = (parsed.segments || []).map(s => String(s || "").trim()).filter(Boolean).slice(0, 20);
+    if (!segs.length) { uiToast("未识别到提示词内容", "warn"); return; }
+    segTexts = segs.map((t, i) => ({ index: i + 1, text: t }));
+  } else {
+    segTexts = keys.filter(k => k !== "all" && /^\d+$/.test(k))
+      .map(k => ({ index: parseInt(k, 10), text: String(_aiResultCache[k].text || "").trim() }))
+      .filter(x => x.index >= 1 && x.index <= 20 && x.text)
+      .sort((a, b) => a.index - b.index);
+    if (!segTexts.length) { uiToast("暂无可应用的生成结果", "warn"); return; }
+  }
+  const allOpt = keys.every(k => _aiResultCache[k].optimize);
+  const cfgCount = parseInt(($("#aiSegCount") || {}).value, 10) || segTexts.length;
+  const partial = !allRes && segTexts.length < cfgCount;
+  const ok = await uiConfirm({
+    title: allOpt ? "应用全部优化结果" : "应用全部结果",
+    desc: `将跳过结果预览，直接把 ${segTexts.length} 段${allOpt ? "优化" : "生成"}结果写回主界面提示词。`
+      + (partial ? `\n其余未生成结果的分段保持原样。` : "")
+      + `\n当前提示词编辑器中对应分段的内容会被覆盖。`,
+    note: "如需先检查或编辑结果，请取消并点击「查看生成结果」。",
+    tone: "warn",
+    danger: false,
+    okText: "直接应用",
+    cancelText: "取消",
+  });
+  if (!ok) return;
+  if (allRes) {
+    $("#prompt").value = segTexts[0].text;
+    $("#prompt").dataset.auto = "0";
+    state.selectedPromptId = "";
+    if (typeof renderPromptSelect === "function") renderPromptSelect();
+    if (!$("#promptName").value.trim()) $("#promptName").value = "AI 生成提示词";
+    setChainSegs(segTexts.length);
+    if (segTexts.length > 1) {
+      for (let i = 2; i <= segTexts.length; i++) {
+        const t = document.querySelector(`#chainPrompts textarea[data-seg="${i}"]`);
+        if (t) t.value = segTexts[i - 1] || "";
+      }
+    }
+    allRes.applied = true;
+    segTexts.forEach(x => { const r = _aiResultCache[String(x.index)]; if (r) r.applied = true; });
+  } else {
+    segTexts.forEach(({ index, text }) => {
+      if (index === 1) {
+        $("#prompt").value = text;
+        $("#prompt").dataset.auto = "0";
+        state.selectedPromptId = "";
+        if (typeof renderPromptSelect === "function") renderPromptSelect();
+      } else {
+        if (currentChainSegs() < index) setChainSegs(index);
+        const t = document.querySelector(`#chainPrompts textarea[data-seg="${index}"]`);
+        if (t) t.value = text;
+      }
+      const r = _aiResultCache[String(index)];
+      if (r) r.applied = true;
+    });
+  }
+  renderChainPrompts();
+  refreshAiSegExistingFromEditor(true);
+  updateAiResultIndicators();
+  closeAiPromptModal();
+  const vc = segTexts.reduce((n, x) => {
+    const r = _aiResultCache[String(x.index)];
+    return n + (r && Array.isArray(r.voice_refs) ? r.voice_refs.length : 0);
+  }, 0);
+  uiToast(`已应用 ${segTexts.length} 段提示词` + (allOpt ? "（优化结果）" : "") + (vc ? "，参考音色将在渲染时自动注入" : ""), "ok");
+}
+
 async function copyAiPromptResult(){
   const txt = ($("#aiResult").value || "").trim();
   if (!txt) { uiToast("暂无可复制的内容", "warn"); return; }
@@ -1589,6 +1681,8 @@ function initAiPrompt(){
     const key = _aiResultCache[_aiLastResultKey] ? _aiLastResultKey : (keys[keys.length - 1] || "");
     if (key) openAiResultFor(key);
   };
+  const applyAllDirectBtn = $("#btnAiApplyAllDirect");
+  if (applyAllDirectBtn) applyAllDirectBtn.onclick = applyAllAiResultsDirect;
   const resultTa = $("#aiResult");
   if (resultTa) resultTa.oninput = syncAiResultEdit;
   $("#btnAiGenerate").onclick = generateAiPrompt;
