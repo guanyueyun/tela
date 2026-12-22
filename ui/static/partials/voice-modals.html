@@ -3,7 +3,7 @@
   <div class="modal" style="width:min(720px,96vw)">
     <div class="modal-head"><h4>音色管理 <span class="hintline" id="voiceCount"></span></h4><div class="modal-head-acts"><button class="link-btn" id="btnVoiceFullscreen" title="全屏显示" aria-label="全屏显示" aria-pressed="false">⤢ 全屏</button><button class="link-btn" id="btnVoiceModalClose">关闭</button></div></div>
     <div class="modal-body">
-      <div class="hintline" style="margin-bottom:10px">上传参考音频或从视频 / 音频中提取音色加入音色库；在任意参考图片上点击「音色 / ♪」即可绑定或更换。生成时用到已绑定音色的参考图会自动使用该音色，未绑定的图片使用 AI 自动音色。</div>
+      <div class="hintline" style="margin-bottom:10px">上传参考音频或从视频 / 音频中提取音色加入音色库；在任意参考图片上点击「音色 / ♪」即可绑定或更换。生成时用到已绑定音色的参考图会自动使用该音色，未绑定的图片使用 AI 自动音色。<br>提示：Tela 渲染时只读取参考音频的前 N 秒（N = 当前分段时长，约 3 秒）；系统会自动从音频中挑选最清晰、最接近整段音色的连续片段并裁切送入模型，建议上传 5–20 秒清晰单人说话音频。绑定音色时会自动使用已下载的 INT8 模型（如可用）以获得更准确的音色还原。</div>
       <div class="mgr-toolbar" style="margin-bottom:10px">
         <button type="button" class="btn primary small" id="btnVoiceUpload">上传音色音频</button>
         <input type="file" id="voiceUploadInput" accept=".wav,.mp3,.m4a,.aac,.flac,.ogg,audio/*" multiple style="display:none">
@@ -92,7 +92,7 @@
           <input type="number" id="voiceExtractEnd" min="0" step="0.1" placeholder="如 15">
         </div>
       </div>
-      <div class="hintline">起止时间留空 = 提取整段音频（最长 9 分钟）；建议截取 5–30 秒清晰人声，音色参考效果更好。深度人声分离首次使用需下载约 80MB 模型。</div>
+      <div class="hintline">起止时间留空 = 提取整段音频（最长 9 分钟）；建议截取 5–20 秒清晰单人说话（避免前奏、音乐和高音片段），渲染时系统会自动选取最合适的约 3 秒送入模型。深度人声分离首次使用需下载约 80MB 模型。</div>
       <div class="voice-extract-foot">
         <span class="hintline" id="voiceExtractStatus"></span>
         <div class="voice-extract-acts">

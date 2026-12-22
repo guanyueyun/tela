@@ -16,6 +16,7 @@ from . import state
 from .config import FFMPEG, FFPROBE, NO_WINDOW, OUT_DIR, UI_DIR, VOICE_DIR
 from .titles import load_titles
 from .utils import as_text, atomic_write_text, build_env, is_within_dir
+from .voice_prep import build_voice_refmod, prepare_voice_ref
 from .voice_sep import normalize_clean_mode, process_audio
 
 
@@ -387,8 +388,12 @@ def resolve_voice_ref(raw):
     return target
 
 
-def resolve_voice_bindings(photos):
-    """按当前分段实际使用的参考图顺序解析已绑定的音色，返回 Audio/Subject 编号映射。"""
+def resolve_voice_bindings(photos, frames=None):
+    """按当前分段实际使用的参考图顺序解析已绑定的音色，返回 Audio/Subject 编号映射。
+
+    frames 不为空时会把参考音频自动裁切到当前片段时长内最有代表性的片段
+    （Tela 只读取参考音频的前 N 秒，N = 片段时长）。
+    """
     with VOICE_META_LOCK:
         meta = load_voice_meta()
     bindings = []
@@ -400,11 +405,23 @@ def resolve_voice_bindings(photos):
         voice = resolve_voice_ref(voice_name)
         if voice is None:
             continue
-        bindings.append({
+        binding = {
             "subject": subject,
             "audio": len(bindings) + 1,
             "path": str(voice),
-        })
+            "source_path": str(voice),
+        }
+        if frames is not None:
+            prep = prepare_voice_ref(voice, frames)
+            if prep.get("prepared"):
+                binding["path"] = str(prep["path"])
+                binding["prepared_start"] = prep.get("start", 0.0)
+                binding["prepared_duration"] = prep.get("duration", 0.0)
+                binding["source_duration"] = prep.get("source_duration", 0.0)
+                rm = build_voice_refmod(prep["path"], prep.get("cache_key"))
+                if rm is not None:
+                    binding["refmod"] = str(rm)
+        bindings.append(binding)
     return bindings
 
 
@@ -457,6 +474,9 @@ VOICE_INJECTED_DEF_RE = re.compile(
 VOICE_INJECTED_RET_RE = re.compile(
     r"(?m)^[ \t]*<Audio\s+\d+>[ \t]*:[ \t]*reference[ \t]+-[ \t]+<Subject\s+\d+>[ \t]+\(S\d+\)[ \t]+follows[ \t]+<Audio\s+\d+>'s[ \t]+voice[ \t]+timbre[ \t]+and[ \t]+delivery[ \t]+without[ \t]+copying[ \t]+the[ \t]+original[ \t]+signal\.[ \t]*\n?"
 )
+VOICE_INJECTED_CITE_RE = re.compile(
+    r"(?m)^[ \t]*<Audio\s+\d+>[ \t]+is[ \t]+used[ \t]+strictly[ \t]+as[ \t]+the[ \t]+voice-timbre[ \t]+reference[ \t]+for[ \t]+<Subject\s+\d+>[ \t]+\(S\d+\)[ \t]+in[ \t]+this[ \t]+shot,[ \t]*without[ \t]+copying[ \t]+the[ \t]+original[ \t]+signal\.[ \t]*\n?"
+)
 
 
 def strip_voice_prompt(prompt_text):
@@ -466,6 +486,7 @@ def strip_voice_prompt(prompt_text):
     text = _strip_voice_block(text, VOICE_RET_START, VOICE_RET_END)
     text = VOICE_INJECTED_DEF_RE.sub("", text)
     text = VOICE_INJECTED_RET_RE.sub("", text)
+    text = VOICE_INJECTED_CITE_RE.sub("", text)
     text = re.sub(r"\n{3,}", "\n\n", text)
     return text.strip()
 
@@ -514,6 +535,41 @@ def _ensure_audio_reference_prefix(text):
     return text
 
 
+def _inject_audio_citations(text, bindings):
+    """在 detailed_description 中补充 <Audio N> 内联引用（缺失时），强化参考音色绑定。"""
+    lines = text.splitlines()
+    start = None
+    for i, line in enumerate(lines):
+        if re.match(r"^[ \t]*detailed_description[ \t]*:[ \t]*$", line, re.I):
+            start = i
+            break
+    if start is None:
+        return text
+    end = len(lines)
+    for j in range(start + 1, len(lines)):
+        if re.match(
+            r"^[ \t]*(?:subject_definitions|summary|retention_analysis|detailed_description|"
+            r"overall_soundscape|non_diegetic_music)[ \t]*:[ \t]*$",
+            lines[j], re.I,
+        ):
+            end = j
+            break
+    section = "\n".join(lines[start + 1:end])
+    missing = [
+        b for b in bindings
+        if not re.search(r"<Audio\s+" + str(int(b["audio"])) + r">", section, re.I)
+    ]
+    if not missing:
+        return text
+    cites = [
+        f"<Audio {b['audio']}> is used strictly as the voice-timbre reference for "
+        f"<Subject {b['subject']}> (S{b['subject']}) in this shot, without copying the original signal."
+        for b in missing
+    ]
+    new_lines = lines[:start + 1] + cites + lines[start + 1:]
+    return "\n".join(new_lines) + ("\n" if text.endswith("\n") else "")
+
+
 def apply_voice_prompt(prompt_text, bindings):
     """向官方六段式提示词注入可重复执行的 Audio/Subject 绑定。"""
     text = strip_voice_prompt(prompt_text)
@@ -530,4 +586,5 @@ def apply_voice_prompt(prompt_text, bindings):
         for b in bindings
     )
     text = _insert_voice_block(text, "subject_definitions", definitions, "summary", True)
-    return _insert_voice_block(text, "retention_analysis", retention, "detailed_description", False)
+    text = _insert_voice_block(text, "retention_analysis", retention, "detailed_description", False)
+    return _inject_audio_citations(text, bindings)
