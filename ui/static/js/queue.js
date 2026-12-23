@@ -176,6 +176,7 @@ async function openQueuePromptModal(kind, id){
     `<div id="qSegPrompts" class="stack"></div>`;
   $("#qPromptFields").innerHTML = html;
   renderQSegPromptFields(segs);
+  mountHighlight($("#qEditPrompt"));
   const qImport = $("#btnQPromptImport"), qImportFile = $("#qPromptImportFile");
   if (qImport && qImportFile) {
     qImport.onclick = () => qImportFile.click();
@@ -203,6 +204,7 @@ function renderQSegPromptFields(values){
       `<textarea class="qSegPrompt big-textarea" data-seg="${i + 1}" style="height:24vh;min-height:130px" spellcheck="false">${escapeHtml(vals[i] || "")}</textarea></div>`;
   }
   box.innerHTML = html;
+  box.querySelectorAll("textarea").forEach(t => mountHighlight(t));
 }
 async function importQPromptText(raw, filename){
   const wb = $("#qImportWarnBox");

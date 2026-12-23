@@ -1,0 +1,16 @@
+/* ============ 提示词结构语法高亮编辑器 ============ */
+.hl-editor{position:relative;display:block}
+.hl-backdrop{
+  position:absolute;z-index:0;margin:0;overflow:hidden;pointer-events:none;
+  white-space:pre-wrap;overflow-wrap:break-word;word-break:normal;
+  color:#d6dfef;
+}
+.hl-editor textarea{
+  position:relative;z-index:1;
+  overflow-wrap:break-word;word-break:normal;
+}
+.hl-editor textarea::placeholder{color:#5e6c85}
+.hl-bracket{color:#ffd591}
+.hl-tag{color:#9fc0ff}
+.hl-sn{color:#8fe3ff}
+.hl-field{color:#8fe3b0}

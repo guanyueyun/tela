@@ -146,6 +146,7 @@ function renderChainPrompts(){
       openReplaceModal(parseInt(el.dataset.repidx, 10), parseInt(el.dataset.repseg, 10));
     };
   });
+  box.querySelectorAll("textarea[data-seg]").forEach(t => mountHighlight(t));
 }
 
 function updateChainUI(){

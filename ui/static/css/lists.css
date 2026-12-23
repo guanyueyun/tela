@@ -1,0 +1,207 @@
+/* ============ 右侧输出区 · 列表视觉重设计 ============ */
+/* 覆盖层：在 studio-theme.css 之后加载，聚焦生成队列 / 删除列表 / 历史作品 / 运行日志 */
+
+/* ---------- 标签页容器 ---------- */
+.tabs-card{padding:13px 15px 15px}
+.out-tabs{gap:3px;padding:4px;background:#0a0e16;border:1px solid rgba(255,255,255,.06);border-radius:13px;margin-bottom:13px}
+.out-tab{font-size:12.5px;padding:9px 12px;border-radius:9px;gap:6px;position:relative}
+.out-tab.on{background:linear-gradient(135deg,rgba(91,140,255,.3),rgba(139,107,255,.24));color:#fff;
+  box-shadow:inset 0 0 0 1px rgba(120,162,255,.45),0 4px 12px rgba(91,140,255,.16)}
+.tab-badge{min-width:17px;height:17px;padding:0 5px;border-radius:999px;background:linear-gradient(135deg,#5b8cff,#8b6bff);font-size:10px;font-weight:700}
+
+/* ---------- 生成队列 / 删除列表 ---------- */
+.qlist{gap:10px}
+.q-item{
+  position:relative;
+  padding:12px 14px 11px 16px;
+  border-radius:14px;
+  border:1px solid rgba(255,255,255,.07);
+  background:linear-gradient(180deg,rgba(19,24,36,.92),rgba(13,18,28,.96));
+  box-shadow:0 5px 16px rgba(0,0,0,.16);
+  overflow:hidden;
+  transition:border-color .18s var(--ease),transform .18s var(--ease),box-shadow .18s var(--ease);
+}
+.q-item::before{
+  content:"";position:absolute;left:0;top:0;bottom:0;width:3px;
+  background:linear-gradient(180deg,var(--accent),var(--accent2));
+  opacity:0;transition:opacity .18s var(--ease);
+}
+.q-item:hover{transform:translateY(-1px);border-color:rgba(91,140,255,.4);box-shadow:0 10px 26px rgba(0,0,0,.28)}
+.q-item:hover::before{opacity:1}
+.q-top{display:flex;align-items:flex-start;gap:10px}
+.q-idx{
+  width:26px;height:26px;border-radius:8px;flex:0 0 auto;
+  background:linear-gradient(135deg,rgba(91,140,255,.22),rgba(139,107,255,.16));
+  border:1px solid rgba(120,162,255,.3);
+  color:#dce8ff;font-size:12px;font-weight:700;
+  display:flex;align-items:center;justify-content:center;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.08);
+}
+.q-name{font-size:13.5px;font-weight:600;color:#eef3fb;line-height:1.35}
+.q-meta{font-size:11.5px;color:var(--muted);margin-top:3px;line-height:1.5}
+.q-prompt{
+  margin-top:9px;padding:8px 10px;
+  background:#0a0e16;border:1px solid var(--line);border-radius:9px;
+  border-left:3px solid #2c3a55;
+  font-size:12px;color:#a9b8d2;line-height:1.55;
+  max-height:66px;overflow:hidden;white-space:pre-wrap;word-break:break-word;
+  position:relative;
+}
+.q-prompt:empty{display:none}
+.q-prompt::after{
+  content:"";position:absolute;left:0;right:0;bottom:0;height:16px;
+  background:linear-gradient(180deg,transparent,#0a0e16);
+  pointer-events:none;
+}
+.q-actions{display:flex;align-items:center;gap:6px;margin-top:10px;flex-wrap:wrap}
+.q-actions button{
+  padding:5px 11px;font-size:11.5px;border-radius:8px;
+  background:#161d2b;color:#c2cfe6;border:1px solid var(--line);
+  transition:border-color .15s var(--ease),background .15s var(--ease),color .15s var(--ease),transform .12s var(--ease);
+}
+.q-actions button:hover:not(:disabled){border-color:rgba(91,140,255,.55);color:#fff;background:#1d2740}
+.q-actions button:active:not(:disabled){transform:scale(.96)}
+.q-actions button[data-act="up"],.q-actions button[data-act="down"]{min-width:34px;padding:5px 8px}
+.q-actions button.danger{
+  color:#ff9db0;border-color:rgba(255,92,122,.25);background:rgba(255,92,122,.07);margin-left:auto;
+}
+.q-actions button.danger:hover:not(:disabled){border-color:rgba(255,92,122,.55);background:rgba(255,92,122,.18);color:#fff}
+
+/* ---------- 历史作品 · 单段卡片 ---------- */
+.hist-item{
+  position:relative;gap:11px;padding:11px 13px;border-radius:13px;
+  border:1px solid rgba(255,255,255,.07);
+  background:linear-gradient(180deg,rgba(19,24,36,.9),rgba(13,18,28,.94));
+  box-shadow:0 4px 14px rgba(0,0,0,.14);
+  transition:border-color .18s var(--ease),transform .18s var(--ease),box-shadow .18s var(--ease);
+}
+.hist-item .ic{
+  width:34px;height:34px;border-radius:10px;flex:0 0 auto;
+  background:linear-gradient(135deg,rgba(91,140,255,.2),rgba(139,107,255,.14));
+  border:1px solid rgba(120,162,255,.28);
+  color:#cfe0ff;font-size:14px;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.08);
+}
+.hist-item:hover{transform:translateY(-1px);border-color:rgba(91,140,255,.42);box-shadow:0 9px 24px rgba(0,0,0,.26)}
+.hist-item.on{border-color:rgba(91,140,255,.72);background:rgba(91,140,255,.1);box-shadow:0 0 0 1px rgba(91,140,255,.2)}
+.hist-item .nm{font-size:13px;font-weight:600;color:#eef3fb}
+.hist-item .sub{font-size:11.5px;color:var(--muted);margin-top:3px}
+
+/* ---------- 历史作品 · 逐段续写卡片 ---------- */
+.chain-item{
+  position:relative;padding:12px 14px;border-radius:14px;
+  border:1px solid rgba(255,255,255,.07);
+  background:linear-gradient(180deg,rgba(19,24,36,.92),rgba(13,18,28,.96));
+  box-shadow:0 5px 16px rgba(0,0,0,.16);
+  transition:border-color .18s var(--ease),transform .18s var(--ease),box-shadow .18s var(--ease);
+}
+.chain-item::before{
+  content:"";position:absolute;left:0;top:0;bottom:0;width:3px;
+  background:linear-gradient(180deg,var(--accent2),var(--accent));
+  opacity:0;transition:opacity .18s var(--ease);
+}
+.chain-item:hover{transform:translateY(-1px);border-color:rgba(139,107,255,.42);box-shadow:0 10px 26px rgba(0,0,0,.28)}
+.chain-item:hover::before{opacity:1}
+.chain-item.on{border-color:rgba(139,107,255,.72);background:rgba(139,107,255,.09);box-shadow:0 0 0 1px rgba(139,107,255,.2)}
+.chain-item .ic{
+  width:34px;height:34px;border-radius:10px;flex:0 0 auto;
+  background:linear-gradient(135deg,rgba(139,107,255,.22),rgba(91,140,255,.14));
+  border:1px solid rgba(139,107,255,.32);
+  color:#e3d9ff;font-size:14px;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.08);
+}
+.chain-item .nm{font-size:13px;font-weight:600;color:#eef3fb;line-height:1.4}
+.chain-item .sub{font-size:11.5px;color:var(--muted);margin-top:3px}
+.chain-paths{
+  margin-top:10px;padding:9px 11px;gap:5px;
+  background:#0a0e16;border:1px solid var(--line);border-radius:10px;
+}
+.chain-paths .path-line{font-size:11px;line-height:1.5}
+.chain-paths .path-line span{color:#7d8aa3;flex:none}
+.chain-paths code{color:#9fb0cc}
+.ch-segs{gap:7px;margin-top:10px}
+
+/* ---------- 分段 / 成片播放按钮 ---------- */
+.seg-play{
+  font-size:11.5px;padding:6px 11px;border-radius:8px;
+  border:1px solid var(--line);background:#151c2b;color:#b6c3da;
+  transition:border-color .15s var(--ease),background .15s var(--ease),color .15s var(--ease),transform .12s var(--ease);
+}
+.seg-play:hover{color:#fff;border-color:rgba(91,140,255,.5);background:#1d2740}
+.seg-play:active{transform:scale(.96)}
+.seg-play.on{border-color:var(--accent);color:#fff;background:rgba(91,140,255,.18)}
+.seg-play.final{border-color:rgba(91,140,255,.55);color:#fff;background:linear-gradient(135deg,rgba(91,140,255,.32),rgba(139,107,255,.26))}
+.seg-play.resume-now{border-color:rgba(52,211,153,.6);color:#eafff4;font-weight:600;background:linear-gradient(135deg,rgba(52,211,153,.3),rgba(26,188,156,.24))}
+.seg-play.resume-now:hover{border-color:rgba(52,211,153,.9);color:#fff}
+
+/* ---------- 状态徽章 ---------- */
+.ch-status{font-size:10px;font-weight:600;padding:2px 8px;border-radius:999px}
+
+/* ---------- 历史操作按钮组 ---------- */
+.hist-btns{gap:5px}
+.hist-btns .hist-rename{
+  font-size:11px;padding:4px 10px;border-radius:8px;line-height:1.5;
+  background:#151c2b;border:1px solid var(--line);color:#b6c3da;
+  transition:border-color .15s var(--ease),background .15s var(--ease),color .15s var(--ease);
+}
+.hist-btns .hist-rename:hover{color:#fff;border-color:rgba(91,140,255,.5);background:#1d2740}
+.hist-btns .hist-fav.on{color:#ffc44d;border-color:rgba(255,196,77,.55);background:rgba(255,196,77,.12)}
+.hist-btns .hist-fav.on:hover{color:#fff;background:rgba(255,196,77,.25);border-color:#ffc44d}
+.hist-btns .hist-del{color:#ff9db0;border-color:rgba(255,92,122,.22);background:rgba(255,92,122,.06)}
+.hist-btns .hist-del:hover{color:#fff;background:rgba(255,92,122,.2);border-color:rgba(255,92,122,.55)}
+.hist-btns .hist-prompt{color:#b7ccf8;border-color:rgba(91,140,255,.3);background:rgba(91,140,255,.08)}
+.hist-btns .hist-prompt:hover{color:#fff;border-color:rgba(91,140,255,.6);background:rgba(91,140,255,.2)}
+.hist-btns .hist-import{color:#9de8c8;border-color:rgba(52,211,153,.32);background:rgba(52,211,153,.08)}
+.hist-btns .hist-import:hover{color:#fff;border-color:rgba(52,211,153,.65);background:rgba(52,211,153,.2)}
+.hist-btns .hist-regen{color:#d8c4ff;border-color:rgba(139,107,255,.4);background:rgba(139,107,255,.1)}
+.hist-btns .hist-regen:hover{color:#fff;border-color:rgba(139,107,255,.75);background:rgba(139,107,255,.26)}
+
+/* ---------- 运行日志 · 终端质感 ---------- */
+.log{
+  background:#070a10;border:1px solid var(--line);border-radius:12px;
+  font-family:"Cascadia Mono",Consolas,monospace;
+  font-size:12px;line-height:1.62;color:#93a5c4;
+  padding:12px 14px;
+  box-shadow:inset 0 2px 10px rgba(0,0,0,.45);
+}
+.log .hi{color:#9fc0ff}
+.log .bad{color:#ff8ea3}
+
+/* ============ 第二轮深化：空态 / 队列首任务 / 标签指示 / 信息密度 ============ */
+
+/* ---------- 激活标签页底部内嵌指示条 ---------- */
+.out-tab.on{
+  box-shadow:inset 0 -2px 0 rgba(120,162,255,.9),inset 0 0 0 1px rgba(120,162,255,.45),0 4px 12px rgba(91,140,255,.16);
+}
+
+/* ---------- 空状态面板化（队列 / 删除 / 历史） ---------- */
+.qlist .hintline:only-child,
+.hist .hintline:only-child{
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  gap:10px;padding:34px 16px;text-align:center;
+  border:1.5px dashed #2b3549;border-radius:13px;
+  background:rgba(11,15,23,.5);color:var(--muted);font-size:12.5px;line-height:1.65;
+}
+.qlist .hintline:only-child::before,
+.hist .hintline:only-child::before{
+  content:"";flex:none;width:44px;height:44px;border-radius:12px;
+  background:rgba(91,140,255,.08) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 24 24' fill='none' stroke='%235b8cff' stroke-width='1.8' stroke-linecap='round'%3E%3Cline x1='8' y1='6' x2='21' y2='6'/%3E%3Cline x1='8' y1='12' x2='21' y2='12'/%3E%3Cline x1='8' y1='18' x2='21' y2='18'/%3E%3Cline x1='3' y1='6' x2='3.01' y2='6'/%3E%3Cline x1='3' y1='12' x2='3.01' y2='12'/%3E%3Cline x1='3' y1='18' x2='3.01' y2='18'/%3E%3C/svg%3E") center/20px no-repeat;
+  border:1px solid rgba(91,140,255,.22);
+}
+
+/* ---------- 队列首任务（即将执行）序号绿色高亮 ---------- */
+#queueList .q-item:first-child .q-idx{
+  background:linear-gradient(135deg,#34d399,#2dd4bf);
+  border-color:rgba(52,211,153,.5);
+  color:#06281e;
+  box-shadow:0 0 12px rgba(52,211,153,.35);
+}
+
+/* ---------- 信息密度与等宽数字 ---------- */
+.hist-item .sub,.chain-item .sub,.q-meta{font-variant-numeric:tabular-nums}
+.hist-item .nm,.chain-item .nm{letter-spacing:.1px}
+
+/* ---------- 运行日志滚动条 ---------- */
+.log::-webkit-scrollbar{width:6px}
+.log::-webkit-scrollbar-thumb{background:rgba(130,149,184,.18);border-radius:999px}
+.log::-webkit-scrollbar-thumb:hover{background:rgba(130,149,184,.35)}

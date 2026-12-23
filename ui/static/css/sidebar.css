@@ -1,0 +1,137 @@
+/* ============ 左侧设置区 · 深度视觉重设计 ============ */
+/* 覆盖层：在 lists.css 之后加载，聚焦左侧生成模式 / 参考图 / 提示词 / 参数 / 底部操作栏 */
+
+/* ---------- 卡片标题：更清晰的信息层级 ---------- */
+.side .card h3{
+  font-size:12px;font-weight:700;letter-spacing:1px;color:#b6c2d8;
+}
+.side .card h3::before{
+  width:3px;height:14px;border-radius:999px;
+  background:linear-gradient(180deg,var(--accent),var(--accent2));
+  box-shadow:0 0 8px rgba(91,140,255,.5);
+}
+.side .card{transition:border-color .22s var(--ease),box-shadow .22s var(--ease)}
+.side .card:hover{border-color:rgba(255,255,255,.1)}
+
+/* ---------- 生成模式分段控件：内凹容器 + 滑块感 ---------- */
+.side .seg{
+  background:linear-gradient(180deg,rgba(7,10,16,.9),rgba(10,13,20,.9));
+  border:1px solid rgba(255,255,255,.06);
+  border-radius:13px;
+  padding:4px;gap:4px;
+  box-shadow:inset 0 2px 6px rgba(0,0,0,.35);
+}
+.side .seg button{
+  padding:10px 8px;border-radius:9px;font-size:13px;font-weight:500;
+  color:var(--muted);
+  transition:all .18s var(--ease);
+}
+.side .seg button:hover:not(.on){color:var(--text);background:rgba(255,255,255,.045)}
+.side .seg button.on{
+  background:linear-gradient(135deg,rgba(91,140,255,.34),rgba(139,107,255,.28));
+  color:#fff;font-weight:600;
+  box-shadow:inset 0 0 0 1px rgba(120,162,255,.5),0 3px 12px rgba(91,140,255,.24),inset 0 1px 0 rgba(255,255,255,.12);
+}
+.side .seg button:active:not(.on){transform:scale(.97)}
+
+/* ---------- 上传拖拽区 ---------- */
+.side .drop{
+  border:1.5px dashed #33415c;
+  border-radius:13px;
+  background:linear-gradient(180deg,rgba(12,16,24,.88),rgba(9,13,20,.94));
+  transition:border-color .2s var(--ease),background .2s var(--ease),box-shadow .2s var(--ease);
+}
+.side .drop:hover,.side .drop.over{
+  border-color:var(--accent);
+  background:rgba(91,140,255,.07);
+  box-shadow:inset 0 0 0 1px rgba(91,140,255,.18),0 0 20px rgba(91,140,255,.08);
+}
+.side .drop .hint b{color:var(--accent);font-weight:600}
+
+/* ---------- 参考图库卡片 ---------- */
+.side .photo-lib .photo-item{
+  border-radius:12px;
+  border:1.5px solid rgba(255,255,255,.08);
+  box-shadow:0 4px 14px rgba(0,0,0,.24);
+  transition:transform .18s var(--ease),border-color .18s var(--ease),box-shadow .18s var(--ease);
+}
+.side .photo-lib .photo-item:hover{border-color:#4b5f84;transform:translateY(-2px);box-shadow:0 9px 22px rgba(0,0,0,.32)}
+.side .photo-lib .photo-item.on{
+  border-color:var(--accent);
+  box-shadow:0 0 0 2px rgba(91,140,255,.32),0 9px 22px rgba(91,140,255,.2);
+}
+.side .photo-lib .photo-empty{
+  grid-column:1/-1;padding:30px 12px;border:1.5px dashed #2b3549;border-radius:12px;
+  background:rgba(11,15,23,.7);text-align:center;color:var(--muted);font-size:12.5px;
+}
+
+/* ---------- chips 选择器 ---------- */
+.side .chips .chip{
+  border:1px solid var(--line);background:#0f1420;color:#a8b5cc;
+  padding:7px 13px;font-weight:500;
+  transition:all .16s var(--ease);
+}
+.side .chips .chip:hover{color:#fff;border-color:#3d4d6b;background:#171f30;transform:translateY(-.5px)}
+.side .chips .chip.on{
+  background:linear-gradient(135deg,rgba(91,140,255,.34),rgba(139,107,255,.28));
+  border-color:rgba(110,154,255,.68);color:#fff;
+  box-shadow:0 4px 14px rgba(91,140,255,.2),inset 0 1px 0 rgba(255,255,255,.12);
+}
+.side .chips .chip:active{transform:scale(.96)}
+
+/* ---------- 下拉框：自定义箭头 + 深色选项 ---------- */
+.side select{
+  appearance:none;-webkit-appearance:none;-moz-appearance:none;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238f9db5' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat:no-repeat;
+  background-position:right 11px center;
+  background-size:12px;
+  padding-right:30px;
+  transition:border-color .18s var(--ease),box-shadow .18s var(--ease),background-color .18s var(--ease);
+}
+.side select:hover{border-color:#34435e}
+.side select option{background:#131823;color:#edf2fa}
+
+/* ---------- 输入框悬停与聚焦 ---------- */
+.side input[type=text]:hover,.side input[type=number]:hover{border-color:#34435e}
+
+/* ---------- 逐段续写区块 ---------- */
+.side .seg-bulk-bar{
+  padding:9px 11px;border-radius:11px;
+  border:1px solid rgba(255,255,255,.06);background:rgba(13,18,28,.6);
+}
+.side .chain-prompt{
+  margin-top:9px;padding:10px 11px;border-radius:11px;
+  border:1px solid rgba(255,255,255,.055);background:rgba(11,15,23,.5);
+}
+.side .chain-prompt .label{margin-bottom:5px}
+.side .seg-photo-chip{
+  border-radius:7px;border:1px solid rgba(255,255,255,.08);
+  box-shadow:0 2px 6px rgba(0,0,0,.22);
+  transition:transform .16s var(--ease),border-color .16s var(--ease);
+}
+.side .seg-photo-chip:hover{transform:translateY(-1px);border-color:#445678}
+
+/* ---------- 底部操作栏 ---------- */
+.side .action-bar{
+  padding:12px 13px;border:1px solid rgba(255,255,255,.08);
+  background:linear-gradient(180deg,rgba(22,29,43,.94),rgba(14,19,29,.98));
+  backdrop-filter:blur(12px);
+  box-shadow:0 -8px 28px rgba(0,0,0,.32),inset 0 1px 0 rgba(255,255,255,.05);
+}
+.side .action-bar .btn{height:46px;border-radius:12px;font-size:14px;font-weight:600}
+.side .action-bar .btn.primary{
+  background:linear-gradient(135deg,#5586ff 0%,#7f66ff 100%);
+  box-shadow:0 8px 24px rgba(91,140,255,.34),inset 0 1px 0 rgba(255,255,255,.24);
+  letter-spacing:.3px;
+}
+.side .action-bar .btn.primary:hover:not(:disabled){
+  filter:brightness(1.07);transform:translateY(-1px);
+  box-shadow:0 11px 30px rgba(91,140,255,.42),inset 0 1px 0 rgba(255,255,255,.28);
+}
+.side .action-bar .btn.gray{background:#1a2132;border:1px solid #2f3a52;color:#c6d1e4}
+.side .action-bar .btn.gray:hover:not(:disabled){background:#212a3e;border-color:#445678;color:#fff}
+.side .action-bar .btn.danger{
+  background:rgba(255,92,122,.16);color:#ff8098;border:1px solid rgba(255,92,122,.45);
+}
+.side .action-bar .btn.danger:hover{background:rgba(255,92,122,.26)}

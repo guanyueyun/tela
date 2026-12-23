@@ -121,7 +121,7 @@ main{
 }
 
 /* 标签与提示文案更易读 */
-.label{font-size:12px;color:#9eacC4;margin-bottom:7px;font-weight:500}
+.label{font-size:12px;color:#9eacc4;margin-bottom:7px;font-weight:500}
 .hintline{color:var(--muted);font-size:12px;line-height:1.62}
 
 /* 分段选择器 */
@@ -569,3 +569,27 @@ body.job-running #poseModal .modal-body > .mgr-toolbar{backdrop-filter:none}
 .partials-error{margin:24px auto;max-width:680px;padding:14px 18px;border-radius:12px;border:1px solid rgba(255,92,122,.45);background:rgba(255,92,122,.12);color:#ffb3c1;font-size:13px;line-height:1.65;text-align:center;display:flex;flex-direction:column;align-items:center;gap:10px}
 .partials-error-msg{max-width:100%}
 .partials-retry-btn{flex:none;min-width:96px;margin:0}
+
+/* ========== 交互微优化：光标 / 按压反馈 / 禁用态 / 文本选择 ========== */
+select{cursor:pointer}
+input[type=range]{cursor:pointer}
+input[type=checkbox],input[type=radio]{cursor:pointer;accent-color:var(--accent)}
+.chip,.out-tab,.seg-play,.cat-chip,.mini-btn,.pm-btn,.link-btn,.p-btn,.seg button,.pose-angle-btn,.pose-add,.cat-ico,.cat-check,.pin-toggle-card,.sam-row,.hist-rename,.q-actions button,.ai-ghost-btn,.ai-mini-primary,.ai-result-link{
+  -webkit-tap-highlight-color:transparent;user-select:none;
+}
+.chip:active:not(:disabled),.out-tab:active:not(:disabled),.seg-play:active:not(:disabled),
+.cat-chip:active:not(:disabled),.mini-btn:active:not(:disabled),.pm-btn:active:not(:disabled),
+.link-btn:active:not(:disabled),.p-btn:active:not(:disabled),.seg button:active:not(:disabled),
+.pose-angle-btn:active:not(:disabled),.pose-add:active:not(:disabled),.cat-ico:active:not(:disabled),
+.hist-rename:active:not(:disabled),.q-actions button:active:not(:disabled),.ai-ghost-btn:active:not(:disabled),
+.ai-mini-primary:active:not(:disabled),.ai-result-link:active:not(:disabled){
+  transform:scale(.96);
+}
+button:disabled,.chip:disabled,.pm-btn:disabled,.mini-btn:disabled,.link-btn:disabled,
+.seg-play:disabled,.p-btn:disabled,.out-tab:disabled,.cat-chip:disabled{cursor:not-allowed}
+.out-tab,.seg-play,.cat-chip,.chip{transition:color .15s var(--ease),background .15s var(--ease),border-color .15s var(--ease),box-shadow .15s var(--ease),transform .12s var(--ease)}
+/* 圆角胶囊控件键盘聚焦：内收描边，避免在横向滚动容器内被裁切 */
+.out-tab:focus-visible,.chip:focus-visible,.seg-play:focus-visible,.cat-chip:focus-visible,
+.mini-btn:focus-visible,.pm-btn:focus-visible,.link-btn:focus-visible,.p-btn:focus-visible{
+  outline:2px solid rgba(110,154,255,.8);outline-offset:-2px;
+}

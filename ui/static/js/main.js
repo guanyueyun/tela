@@ -7,6 +7,8 @@ async function init(){
     else console.error(err);
     return;
   }
+  mountHighlight($("#prompt"));
+  mountHighlight($("#promptBig"));
   initVoiceRef();
   initVoiceExtract();
   initPhotoPreview();
