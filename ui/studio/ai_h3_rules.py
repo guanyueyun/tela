@@ -193,6 +193,21 @@ def delivery_tone_rule(has_voice_ref=False):
     return rule
 
 
+def _two_person_rules():
+    """双人场景防融合、前后朝向锚定、姿态参考方向与极端姿势简化规则。"""
+    return (
+        "Two-Person Anatomy, Orientation & Separation Rules (CRITICAL — apply whenever two or more subjects appear together; prevents merged bodies, deformed limbs, back/front flips, and misplaced hips/buttocks):\n"
+        "- Separate bodies, clear silhouettes: Every <Subject N> is a separate human body with its own head, neck, torso, pelvis, two arms, two hands (five fingers each), two legs, and two feet. State that their bodies touch ONLY at the explicitly named contact points (e.g., his hands on her hips, her back against his chest); everywhere else a clear visible edge/contour separates their skin and limbs. NEVER write 'bodies connected/joined/merged/blended/fused', 'connection remains unbroken', 'overlapping bodies' without a boundary, or anything implying shared flesh/limbs. Where one body overlaps another, state that the nearer body cleanly occludes the farther body; no extra or shared limbs.\n"
+        "- Orientation anchors (front/back MUST be explicit): For EVERY subject, state (a) which side faces the camera (front/chest, back, left profile, or right profile), (b) where the face/head points, and (c) where the chest/breasts and buttocks/hips are relative to the camera and to the other person. Use 'faces the camera' ONLY when the face/front/chest actually points at the camera; for side views write 'her left/right profile faces the camera' or 'the camera sees her left/right side'; for rear views write 'her back and buttocks face the camera' and 'her chest faces away from the camera and is hidden'. NEVER combine 'faces the camera' with 'her back/buttocks face the camera' for the same subject. Example: 'The camera views <Subject 2> from behind: her bare back and buttocks face the camera; her chest is on the far side of her torso facing away from the camera and is completely hidden; her face is turned away/in profile.' Example: 'She sits with her back against his chest; the camera sees her back and the outer curve of her hip, NOT her front torso or chest; his hands wrap around her front and are mostly hidden behind her body from this angle.'\n"
+        "- No front/back contradictions: If a subject is back-facing / back to camera / back to the other person, NEVER also describe their chest/breasts/abdomen as visible to camera or pressed against the other person's chest, and never place their buttocks/hips on the front side of their body. For side/rear views, do NOT write 'cupping her breasts/chest from behind' or emphasize breasts/chest as visible; instead place hands on her waist, hips, or upper ribs, mostly hidden behind her torso with only forearms/hands visible at her sides, and state her chest faces away/downward and is hidden (or only the side contour of her ribcage is visible). If they face the camera, their chest/face face the camera and their back is hidden. Re-check every sentence for front/back consistency.\n"
+        "- Pose reference direction: Read the pose reference viewing angle (front/high/low/side/diag) and body orientation carefully. In subject_definitions and retention_analysis, explicitly state what the camera sees in the pose reference (e.g., 'rear three-quarter view: her back and buttocks face the camera, chest hidden'). If the pose reference shows a rear or side view, keep that same orientation in detailed_description; NEVER flip a rear view into a front view. Translate the pose into clear anatomical language: who is in front/behind, which way each torso faces, where knees/elbows/feet point, and which parts are occluded.\n"
+        "- Safe, stable approximations for extreme poses: If the pose reference shows extreme folding or contortion (knees pulled past shoulders, torso parallel to the floor, deep backbend, legs overhead, twisted spine), describe a stable anatomically natural approximation of the same idea: knees bent at a comfortable natural angle, moderate hip hinge/forward lean, natural spine curve, joints within normal range, both feet planted or both hands braced, limbs clearly separated. Never describe impossible joint angles or limbs passing through bodies.\n"
+        "- Camera angle for two-person contact: Prefer a side or rear three-quarter medium shot that clearly shows both silhouettes and the front/back relationship; avoid top-down/overhead or straight-on front angles that hide orientation and cause body fusion. Keep both heads, shoulders, hands, hips, and at least one foot/leg of each person visible and countable in frame; crop cleanly if needed.\n"
+        "- Slow, bounded motion: Keep movements small, slow, and physically plausible; describe subtle weight shifts or gentle rocking that preserve the clear boundary between bodies; avoid rapid thrusting, deep penetration motions, twisting, or limb entanglement that can merge the bodies.\n"
+        "- Hands & limbs: Specify each hand's exact contact point and orientation (e.g., 'his left hand rests on her outer hip, fingers pointing forward and fully visible; his right forearm wraps around her waist and is partly occluded by her back'). Do not place hands inside/through bodies or leave them unaccounted for; keep fingers relaxed and countable."
+    )
+
+
 def _anti_distortion_rules(eff_sec):
     """防人物变形、手脚畸形与物理穿模的正向 H3 写作规范。"""
     return (
@@ -212,6 +227,7 @@ def build_h3_system_prompt(mode, frames, seg_count, target, chain_continue, styl
     multi_rules = "" if single_target else _multi_segment_rules(seg_count, frames, chain_continue)
     eff_sec = effective_seconds(frames)
     anti_distort = _anti_distortion_rules(eff_sec)
+    two_person = _two_person_rules()
     dialogue_budget = dialogue_budget_rule(eff_sec)
     delivery_rule = delivery_tone_rule(True)
     delivery_rule_no_voice = delivery_tone_rule(False)
@@ -240,6 +256,7 @@ def build_h3_system_prompt(mode, frames, seg_count, target, chain_continue, styl
             "When a voice reference is bound, remove or neutralize concrete vocal timbre/pitch adjectives (sweet, bright, high-pitched, low-pitched, deep-voiced, husky, raspy, airy, etc.) let <Audio N> define ONLY the timbre, and explicitly state that speaking rate, volume, emotion, and delivery follow the scene description rather than the reference audio. "
             "Fix dialogue and delivery for the actual segment duration: if the existing prompt has too few lines or total spoken words for a long segment, repeats or nearly repeats the same line, or asks a single short line to fill a long duration, keep the original meaning but ADD enough new distinct short lines (natural requests, reactions, or affectionate phrases that fit the scene) until the line count and total length MEET the dialogue budget; distribute them with approximate timing and 2-3 second pauses so each line is spoken once and never looped; if the scene should be silent, state explicitly there is no spoken dialogue and fill the time with ambient sound/breathing. "
             "Always write scene-appropriate delivery: slow, relaxed, unhurried pace, soft/quiet indoor volume for intimate scenes (never loud or rushed), and concrete emotion/tone; avoid stacking voice-quality-altering descriptors (breathy, breath-broken, trembling, shaky, nasal, muffled, hoarse). "
+            "For two-person prompts, repair anatomy and orientation: state explicit front/back anchors for every subject (which side faces the camera, where face/chest/buttocks/hips are, what is occluded), remove all fusion-prone wording ('bodies connected/joined/merged', 'connection unbroken', 'overlapping bodies' without a boundary), remove front/back contradictions (e.g., back-facing but chest visible/cupped, or abdomen pressed against the other's chest while the back is against them), preserve the pose reference viewing direction (never flip a rear view to front), replace extreme contorted poses with stable natural approximations, and prefer a side or rear three-quarter camera angle with both silhouettes clearly separated. "
             "If the existing prompt is already compliant, polish lightly rather than rewriting heavily."
         )
 
@@ -272,7 +289,7 @@ Strict MiniMax-H3 Rules:
    - Do NOT treat a pose-reference <Picture N> as an extra person/character identity, and NEVER copy its line-art, sketch, mannequin look, or blank white background.
    - In subject_definitions, explicitly add a brief pose-reference note for <Picture N> stating that it provides body posture, limb/contact arrangement, and camera angle only (not character appearance or art style).
    - In retention_analysis, include a dedicated line for <Picture N> using attribute_transfer (or weak_reference) explicitly stating that ONLY the body posture, spatial interaction, and camera framing/angle are transferred from <Picture N>, while realistic human faces, skin, hair, and photographic lighting come strictly from the character reference pictures.
-   - In detailed_description, accurately depict the exact posture, limb placement, and camera angle shown in the pose reference in natural photorealistic terms.
+   - In detailed_description, accurately depict the posture, limb placement, and camera angle shown in the pose reference in natural photorealistic terms. Preserve the pose reference's viewing direction exactly: a rear/rear-three-quarter pose stays a rear view (camera sees the back and buttocks; chest is hidden), a side pose stays a side profile (state left/right side), and a front pose stays front-facing; never flip the orientation. For extreme folding/contortion in the pose, use a stable natural approximation (comfortable knee bend, moderate forward lean, natural spine, joints within normal range).
 3. Retention markers: retention_analysis MUST have one line per <Subject N> stating what is referenced and to what degree, using official relation terms: fully_preserved, partially_preserved, attribute_transfer, or weak_reference (include face, body proportions, and wardrobe preservation).
 4. Shots & timeline: Start detailed_description directly with [Shot 1] (NO timestamp on [Shot 1]), establishing overall visual style, lens focal length, lighting, and initial composition. If cutting to another shot, use strictly increasing timestamps within the effective duration (0.00s to {eff_sec:.2f}s), e.g., [Shot 2] At 00:04.500, the camera cuts to... Only cut when introducing a new subject, space, state, viewpoint, or time; otherwise use smooth camera movement with formula: movement type + amplitude + speed (e.g., pushes in with small amplitude at slow speed).
 5. Speakers & dialogue: Speaker IDs follow subject numbers (<Subject 1> -> (S1), <Subject 2> -> (S2), ...). Every spoken, whispered, or sung line MUST be written as: <Subject N> (SN) says, <d>[Chinese] ...</d> (exact words only inside <d>, with the language tag). Never write dialogue only in plain quotes, 「」, or paraphrased speech, and never omit <d> when a character speaks. Inside <d>, write REAL pronounceable spoken words/sentences only — NEVER put only moans, gasps, sighs, laughter, interjections, onomatopoeia, or ellipsis strings (e.g. 唔……嗯……啊……) inside <d>; describe non-verbal vocalizations in detailed_description/overall_soundscape outside <d>. When a speaker has a bound <Audio N> voice reference, that speaker MUST be the exact <Subject N> (SN) marked as voice-bound in the user message; include real spoken lines following the dialogue budget below so H3 synthesizes new speech instead of reusing the reference audio. Never move a bound voice to another subject or have a different subject speak the voice-bound lines. For off-screen voiceover, write "says in an off-screen voiceover" and note closed lips. Use <scenetrans> for dialogue spanning a cut and <cutoff> for mid-sentence cutoff. {dialogue_budget} Each <d> line must be UNIQUE wording (no duplicate or near-duplicate sentences), placed at explicit approximate times across the segment, and spoken exactly once; NEVER rely on repeating a short line to fill a long segment.
@@ -280,8 +297,9 @@ Strict MiniMax-H3 Rules:
 7. Summary task prefix: Start summary: with a bracketed task prefix. Use [reference generation] for reference-based generation; when any <Audio N> voice-timbre reference is bound, use [reference generation + audio reference]. Never use [audio reuse] unless the user explicitly asks to reuse/copy the original audio signal verbatim. When a voice reference is bound, also mention <Audio N> in summary and cite <Audio N> explicitly in the detailed_description sentence where the voice applies (e.g., "using <Audio 1> strictly as the voice-timbre reference without copying its speaking rate, volume, or emotion"), so the model binds the reference audio to the speaker. IMPORTANT: when a voice reference is bound, let <Audio N> define ONLY the voice timbre; do NOT invent or specify vocal timbre/pitch adjectives (e.g., sweet, bright, high-pitched, low-pitched, deep-voiced, husky, raspy, airy), and the speaking rate, volume, emotion, and delivery MUST follow the scene description — never copy the reference audio's delivery.
 8. {delivery_rule}
 9. Concrete writing: Write visible or audible events in playback order (320-480 English words for detailed_description). Avoid vague abstract praise. Respect every per-segment instruction and overall requirement; when an existing prompt is provided, preserve its valid structure/details and only modify requested parts.
-10. {anti_distort}{extra_block}{single_rule}{opt_block}
-11. Output ONLY the prompt text. No markdown code fences, no explanations outside the prompt.{multi_rules}"""
+10. {anti_distort}
+11. {two_person}{extra_block}{single_rule}{opt_block}
+12. Output ONLY the prompt text. No markdown code fences, no explanations outside the prompt.{multi_rules}"""
 
     label = MODE_NAMES.get(mode, mode)
     if mode == "i2v":
@@ -310,8 +328,9 @@ Strict MiniMax-H3 Rules:
 4. {delivery_rule_no_voice}
 5. Audio separation: overall_soundscape (1-4 sentences) summarizes ambient/physical/non-verbal sounds without repeating dialogue or music; non_diegetic_music (1-3 sentences) describes audience-only background music (write N/A if none). Do NOT write <Audio N> labels or [Tela Studio voice ...] blocks.
 6. Concrete writing: integrated_multimodal_description should be 320-480 English words in playback order covering composition, appearance, actions, camera movement, lighting, diegetic sound, and dialogue timing. Respect existing prompts when provided.
-7. {anti_distort}{extra_block}{single_rule}{opt_block}
-8. Output ONLY the prompt text. No markdown code fences, no explanations outside the prompt.{multi_rules}"""
+7. {anti_distort}
+8. {two_person}{extra_block}{single_rule}{opt_block}
+9. Output ONLY the prompt text. No markdown code fences, no explanations outside the prompt.{multi_rules}"""
 
 
 SEG_MARKER_SPLIT_RE = re.compile(r"(?m)^[ \t]*(?:-{3,}|={3,})[ \t]*第[ \t]*(\d+)[ \t]*段[ \t]*(?:-{3,}|={3,})[ \t]*$")
@@ -327,6 +346,64 @@ VOICE_DELIVERY_MASK_RE = re.compile(
     re.I,
 )
 AUDIO_TAG_RE = re.compile(r"<Audio\s+\d+>", re.I)
+FUSION_PHRASE_RE = re.compile(
+    r"\b(?:bodies?\s+(?:remaining\s+|are\s+|stay\s+)?connected|"
+    r"connection\s+(?:remains?|stays?)\s+unbroken|"
+    r"bodies?\s+(?:joined|merged|fused|blended)\s+(?:together|as\s+one|into\s+one)|"
+    r"merged\s+bodies?|fused\s+bodies?|shared\s+(?:limbs?|torsos?|flesh)|"
+    r"bodies?\s+blend(?:ing|ed)?\s+together|overlapping\s+bodies|bodies\s+overlapping)\b",
+    re.I,
+)
+ORIENTATION_ANCHOR_RE = re.compile(
+    r"\b(?:faces?\s+(?:the\s+)?camera|facing\s+(?:the\s+)?camera|faces?\s+away\s+from\s+(?:the\s+)?camera|"
+    r"facing\s+away\s+from\s+(?:the\s+)?camera|back\s+(?:faces?|is\s+to|to|toward(?:s)?)\s+(?:the\s+)?(?:camera|viewer|him|her|man|woman)|"
+    r"back[- ]facing|back\s+to\s+(?:the\s+)?(?:camera|viewer|him|her|man|woman)|"
+    r"seen\s+from\s+(?:behind|the\s+back|the\s+rear)|from\s+behind|rear\s+(?:view|three[- ]quarter)|"
+    r"chest\s+(?:faces?|toward(?:s)?|is\s+facing)\s+(?:away|the\s+camera|him|her|up|down)|"
+    r"(?:left|right)\s+profile|side\s+profile|profile\s+view|three[- ]quarter\s+rear)\b",
+    re.I,
+)
+EXTREME_POSE_RE = re.compile(
+    r"\b(?:knees?\s+(?:pulled|drawn)\s+(?:up\s+)?(?:toward|to|past)\s+(?:her|his|the)\s+shoulders?|"
+    r"knees?\s+(?:behind|over)\s+(?:her|his|the)\s+shoulders?|"
+    r"torso\s+(?:is\s+)?(?:nearly\s+)?parallel\s+to\s+the\s+(?:floor|bed|mattress|ground)|"
+    r"folded\s+(?:deeply|in\s+half)|deep\s+backbend|"
+    r"legs?\s+(?:over|behind|above)\s+(?:the|her|his)\s+head|spine\s+twisted)\b",
+    re.I,
+)
+BACK_VIEW_RE = re.compile(
+    r"\b(?:back\s+(?:facing|to|toward(?:s)?)\s+(?:the\s+camera|him|her|the\s+man|the\s+woman)|"
+    r"back[- ]facing|seen\s+from\s+behind|from\s+behind|rear\s+view|rear\s+three[- ]quarter)\b",
+    re.I,
+)
+FRONT_VISIBLE_RE = re.compile(
+    r"\b(?:chests?|breasts?)\s+(?:is|are|remain|stay)?\s*(?:fully\s+|clearly\s+)?"
+    r"(?:visible|shown|exposed|cupped|groped|held|pressed\s+against\s+(?:the\s+camera|his\s+chest|her\s+chest)|"
+    r"facing\s+(?:the\s+camera|him|her)|toward(?:s)?\s+the\s+camera)|"
+    r"cupping\s+(?:her|his)\s+(?:chest|breasts?)\b",
+    re.I,
+)
+HIDDEN_RE = re.compile(
+    r"\b(?:hidden|occluded|not\s+visible|out\s+of\s+view|behind\s+(?:her|his|the)\s+(?:body|back|torso)|"
+    r"away\s+from\s+the\s+camera|obscured)\b",
+    re.I,
+)
+ABDOMEN_CHEST_RE = re.compile(
+    r"\babdomen\b[^.;]{0,60}\bpressed\s+against\s+(?:his|her|the\s+other(?:'s)?)\s+(?:bare\s+)?chest\b",
+    re.I,
+)
+CUPPING_CHEST_RE = re.compile(
+    r"\b(?:cupping|cupped|cup|groping|groped|holding|holding\s+both)\s+(?:her|his)\s+(?:upper\s+|lower\s+)?(?:chest|breasts?)\b",
+    re.I,
+)
+FACES_CAMERA_RE = re.compile(
+    r"(?:<Subject\s+\d+>|\b(?:he|she|they|the\s+man|the\s+woman|the\s+person))\s+faces?\s+the\s+camera\b",
+    re.I,
+)
+BACK_TO_CAMERA_RE = re.compile(
+    r"\b(?:back|buttocks|rear)\b[^.;]{0,70}\b(?:face|faces|facing|toward(?:s)?|oriented\s+toward(?:s)?)\s+the\s+camera\b",
+    re.I,
+)
 DELIVERY_CUE_RE = re.compile(
     r"\b(?:slow(?:ly)?|unhurried|gentl\w*|soft(?:ly|[- ]spoken)?|quiet(?:ly)?|tender\w*|calm\w*|"
     r"whisper\w*|pause\w*|breath\w*|warm\w*|shy|hesitat\w*|affectionate|soothing|low[- ]volume|hushed)\b",
@@ -519,6 +596,63 @@ def validate_h3_output(text, mode, frames, segs, target, truncated=False):
                         f"超出片段结束（{eff_sec:.1f}s），可能被截断或语速加快；请提前时间点或精简台词"
                     )
                     break
+
+        subjects = sorted({int(n) for n in re.findall(r"<Subject\s+(\d+)>", body, re.I)})
+        char_photo_cnt = 0
+        if seg:
+            char_photo_cnt = len([p for p in (seg.get("photos") or []) if isinstance(p, dict) and not p.get("pose")])
+        if len(subjects) >= 2 or char_photo_cnt >= 2:
+            fusion_hits = []
+            for m_f in FUSION_PHRASE_RE.finditer(body):
+                w = " ".join(m_f.group(0).split())
+                if w.lower() not in [x.lower() for x in fusion_hits]:
+                    fusion_hits.append(w)
+            if fusion_hits:
+                warnings.append(
+                    f"{prefix}检测到易导致双人身体融合的表述（{', '.join(fusion_hits[:3])}）；"
+                    "请改为明确的身体分离/接触边界描述（两具身体独立，仅在指定接触点接触，轮廓清晰，无共享肢体）"
+                )
+            if not ORIENTATION_ANCHOR_RE.search(body):
+                warnings.append(
+                    f"{prefix}双人提示词缺少明确的前后朝向锚点（谁面向/背对镜头、脸部/胸部/臀部相对镜头的位置与遮挡关系）；"
+                    "请为每个 Subject 写明朝向，避免后背渲染成前胸、臀部跑到前面"
+                )
+            for sent in re.split(r"(?<=[.!?。！？])\s+", body):
+                if FACES_CAMERA_RE.search(sent) and BACK_TO_CAMERA_RE.search(sent):
+                    warnings.append(
+                        f"{prefix}双人朝向表述冲突（同一句同时写 faces the camera 与 back/buttocks face the camera）；"
+                        "侧面请写 left/right profile faces the camera，背面请写 back/buttocks face the camera 且 chest faces away from the camera"
+                    )
+                    break
+            has_back_view = bool(BACK_VIEW_RE.search(body))
+            if has_back_view:
+                if CUPPING_CHEST_RE.search(body):
+                    warnings.append(
+                        f"{prefix}双人前后朝向/遮挡风险：后视角下写了从背后捧胸/揉胸，容易把胸部渲染到背面或翻转成正面；"
+                        "请改为手放在腰部、髋部或肋骨两侧，且被她的身体遮挡、仅前臂在身体两侧可见"
+                    )
+                if ABDOMEN_CHEST_RE.search(body):
+                    warnings.append(
+                        f"{prefix}双人前后朝向描述矛盾（背对对方/镜头时又写腹部贴胸）；背对时胸部应被身体遮挡不可见，请统一朝向"
+                    )
+                else:
+                    for sent in re.split(r"(?<=[.!?。！？])\s+", body):
+                        if FRONT_VISIBLE_RE.search(sent) and not HIDDEN_RE.search(sent):
+                            warnings.append(
+                                f"{prefix}双人前后朝向描述矛盾（已写背对镜头/对方，但仍描述胸部可见或被从正面捧住）；"
+                                "背对时胸部必须被身体遮挡不可见，请统一朝向"
+                            )
+                            break
+            ext_hits = []
+            for m_e in EXTREME_POSE_RE.finditer(body):
+                w = " ".join(m_e.group(0).split())
+                if w.lower() not in [x.lower() for x in ext_hits]:
+                    ext_hits.append(w)
+            if ext_hits:
+                warnings.append(
+                    f"{prefix}姿势描述过于极端（{', '.join(ext_hits[:2])}），容易导致肢体变形/身体融合；"
+                    "建议改为稳定自然的近似姿势（膝盖自然弯曲、躯干适度前倾、关节在正常范围）"
+                )
 
         if mode == "ref" and not (seg and seg.get("photos")) and AUDIO_TAG_RE.search(body):
             warnings.append(f"{prefix}提示词引用了 <Audio N> 但本段未绑定参考音色，渲染时不会有音频参考；请绑定音色或重新生成/优化提示词")

@@ -59,7 +59,10 @@ _CAP_LOCK = threading.Lock()
 _UNSUPPORTED_REASONING = set()
 _UNSUPPORTED_STREAM = set()
 _MODEL_MAX_TOKENS_CAP = {}
-DIALOGUE_WARN_RE = re.compile(r"存在重复台词|只有 \d+ 句不同台词|台词内容偏少|台词偏多|台词偏长|未明确描述语速/音量/语气|音色可能绑定到错误人物|台词时间点|台词.*格式不规范")
+DIALOGUE_WARN_RE = re.compile(
+    r"存在重复台词|只有 \d+ 句不同台词|台词内容偏少|台词偏多|台词偏长|未明确描述语速/音量/语气|"
+    r"音色可能绑定到错误人物|台词时间点|台词.*格式不规范|身体融合|前后朝向|朝向锚点|朝向表述冲突|姿势描述过于极端"
+)
 
 
 def normalize_reasoning_effort(raw):
@@ -489,10 +492,25 @@ def _prepare_dialogue_scripts(cfg, frames, segs, global_instruction, target):
     return out
 
 
+POSE_ANGLE_GUIDE = {
+    "front": "正面视角：镜头看到人物正面（脸和胸部面向镜头，背部被身体遮挡）",
+    "high": "俯视视角：镜头从上方俯拍，必须写清谁在前/后以及身体前后方向，避免前后颠倒",
+    "low": "仰视视角：镜头从下方仰拍，必须写清身体前后方向与谁面向/背对镜头",
+    "side": "侧面视角：镜头看到人物侧面轮廓，请写明左侧还是右侧面向镜头，以及胸部/臀部朝向画面哪一侧",
+    "diag": "斜侧视角：镜头看到斜侧轮廓，请明确是前斜侧还是后斜侧，以及谁面向/背对镜头",
+    "正面": "正面视角：镜头看到人物正面（脸和胸部面向镜头，背部被身体遮挡）",
+    "俯视": "俯视视角：镜头从上方俯拍，必须写清谁在前/后以及身体前后方向，避免前后颠倒",
+    "仰视": "仰视视角：镜头从下方仰拍，必须写清身体前后方向与谁面向/背对镜头",
+    "侧面": "侧面视角：镜头看到人物侧面轮廓，请写明左侧还是右侧面向镜头，以及胸部/臀部朝向画面哪一侧",
+    "斜侧": "斜侧视角：镜头看到斜侧轮廓，请明确是前斜侧还是后斜侧，以及谁面向/背对镜头",
+}
+
+
 def _append_segment_detail(lines, s, mode, frames=None, dialogue_scripts=None):
     from .ai_poselib import format_pose_label
     i = s["index"]
     lines.append(f"【第 {i} 段】")
+    char_cnt = len([p for p in (s.get("photos") or []) if isinstance(p, dict) and not p.get("pose")])
     if mode == "ref":
         if s["photos"]:
             parts = []
@@ -501,9 +519,13 @@ def _append_segment_detail(lines, s, mode, frames=None, dialogue_scripts=None):
                 pose = p.get("pose")
                 if pose:
                     plabel = format_pose_label(pose) or "姿势参考"
+                    angle_key = as_text(pose.get("angle") or "").strip().lower()
+                    guide = POSE_ANGLE_GUIDE.get(angle_key, "请按该姿势参考图明确镜头看到的是正面/背面/侧面以及身体前后朝向")
                     parts.append(
-                        f"<Picture {subj}>（【姿势与机位参考图，非人物外观参考】：{plabel} — "
-                        "仅参考人体姿势、肢体位置与机位角度，严禁沿用线条画风/人偶外观/白底，也不要作为独立人物角色 <Subject>）"
+                        f"<Picture {subj}>（【姿势与机位参考图，非人物外观参考】：{plabel}；{guide} — "
+                        "仅参考人体姿势、肢体位置与机位角度，严禁沿用线条画风/人偶外观/白底，也不要作为独立人物角色 <Subject>；"
+                        "若参考图是背面/后斜侧/侧面视角，提示词必须保持同一视角，禁止翻转成正面；"
+                        "极端折叠或扭曲姿势请改写成稳定自然的近似姿势）"
                     )
                 elif p.get("voice"):
                     parts.append(
@@ -527,6 +549,15 @@ def _append_segment_detail(lines, s, mode, frames=None, dialogue_scripts=None):
                 else:
                     parts.append(f"<Picture {subj}> / <Subject {subj}>（未绑定音色，AI 自动音色）")
             lines.append("- 本段参考图：" + "；".join(parts))
+            if char_cnt >= 2:
+                lines.append(
+                    "- 双人解剖/朝向硬性要求：两具身体是独立个体，只在明确写出的接触点接触，其余部位轮廓分离清晰；"
+                    "必须为每个 <Subject N> 写明面向/背对镜头的方向、脸部朝向、胸部与臀部相对镜头及对方的位置与遮挡关系（只有脸/胸真正朝镜头才写 faces the camera；侧面写 left/right profile faces the camera；背面写 back/buttocks face the camera 且 chest faces away from the camera，禁止同一人同时写 faces the camera 和 back/buttocks face the camera）；"
+                    "背对/侧面视角时胸部必须朝向远离镜头或下方并被身体遮挡，只可写侧肋轮廓；禁止写胸部可见、从正面/背后捧胸揉胸、腹部贴胸等矛盾描述；从背后环抱时手放在腰部、髋部或肋骨两侧且被身体遮挡；"
+                    "禁止 bodies connected/merged/fused、connection unbroken、overlapping bodies 等易融合表述；"
+                    "姿势参考若是背面/侧面必须保持该视角不得翻转成正面；膝盖抵肩、躯干平行地面等极端折叠改为稳定自然近似（膝盖自然弯曲、躯干适度前倾、关节在正常范围）；"
+                    "优先侧面或后斜侧中景机位，确保两人的头、肩、手、髋和腿都能分辨清楚。"
+                )
         else:
             lines.append("- 本段参考图：未选择（请用 1-2 个通用 <Subject N> / <Picture N> 编写）")
     elif mode == "i2v":
@@ -1188,9 +1219,20 @@ def _build_dialogue_repair_message(original_user, draft_text, mode, frames, segs
     scope = "各段" if multi else "本段"
     voice_notes = []
     script_notes = []
+    anatomy_notes = []
     for s in segs:
         if target not in ("all", s["index"]):
             continue
+        char_cnt = len([p for p in (s.get("photos") or []) if isinstance(p, dict) and not p.get("pose")])
+        if char_cnt >= 2:
+            anatomy_notes.append(
+                f"第 {s['index']} 段为双人场景：必须为每个 <Subject N> 写清面向/背对镜头的方向、脸部朝向、胸部/臀部相对镜头与对方的位置及遮挡关系；"
+                "两具身体是独立个体，仅在明确指定的接触点接触，轮廓边界清晰；删除 bodies connected/merged/fused、connection unbroken、overlapping bodies 等易融合表述；"
+                "只有脸/胸真正朝向镜头才写 faces the camera；侧面写 left/right profile faces the camera；背面写 back/buttocks face the camera 且 chest faces away from the camera，禁止同一人同时写 faces the camera 与 back/buttocks face the camera；"
+                "若某人背对镜头/背对对方，其胸部必须被身体遮挡不可见，不得写胸部贴胸、从正面或背后捧胸揉胸、胸部面向镜头；从背后环抱时手放在腰部、髋部或肋骨两侧且被身体遮挡；"
+                "姿势参考的背面/侧面视角不得翻转成正面；膝盖抵肩、躯干平行地面等极端折叠姿势改为稳定自然的近似（膝盖自然弯曲、躯干适度前倾）；"
+                "优先侧面或后斜侧中景机位，确保两人的头、肩、手、髋和腿都能分辨清楚。"
+            )
         script = (dialogue_scripts or {}).get(s["index"])
         if script:
             script_notes.append(
@@ -1212,8 +1254,8 @@ def _build_dialogue_repair_message(original_user, draft_text, mode, frames, segs
             f"未达到本段要求：{min_lines}-{max_lines} 句不同台词、总计 {min_chars}-{max_chars} 个汉字。"
         )
     lines = [
-        f"上一版提示词草稿没有满足{scope}的台词与表演节奏要求。请直接输出修正后的完整提示词："
-        "保持原有分段标记、字段结构、画面/人物/姿势/参考图说明、<Picture N>/<Subject N>/<Audio N> 引用不变，只修正台词与表演描述。",
+        f"上一版提示词草稿没有满足{scope}的台词、表演或双人解剖/朝向要求。请直接输出修正后的完整提示词："
+        "保持原有分段标记、字段结构、画面/人物/姿势/参考图说明、<Picture N>/<Subject N>/<Audio N> 引用不变，只修正台词、表演与解剖/朝向描述。",
         f"时长与预算：{duration_text(frames)}；{budget}",
         stats_line,
         f"必须做到：{scope}严格写 {min_lines}-{max_lines} 句不同台词，每句 6-9 个汉字，总字数必须达到 {min_chars}-{max_chars} 个汉字；"
@@ -1223,6 +1265,7 @@ def _build_dialogue_repair_message(original_user, draft_text, mode, frames, segs
         "明确写出贴合场景的语气/情绪/音量/语速（安静私密场景用 soft/quiet/hushed、slow/unhurried、tender、low indoor volume，"
         "不要堆叠 whisper/breathy/trembling 等改变发声质量的词，不要高音量或急促）。",
     ]
+    lines += anatomy_notes
     lines += script_notes
     lines += voice_notes
     lines += [
