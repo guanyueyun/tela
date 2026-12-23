@@ -1,0 +1,42 @@
+/* ============ 提示词编辑框 · 放大/全屏编辑 ============ */
+
+/* 每个提示词编辑框下方的工具条 */
+.pe-tools{display:flex;justify-content:flex-end;align-items:center;gap:6px;margin-top:6px}
+.pe-btn{
+  display:inline-flex;align-items:center;gap:4px;
+  font-size:11px;line-height:1;padding:4px 9px;border-radius:7px;
+  border:1px solid var(--line);background:#141b29;color:#9fb0cc;
+  cursor:pointer;font-family:inherit;white-space:nowrap;
+  transition:color .15s var(--ease),border-color .15s var(--ease),background .15s var(--ease),transform .12s var(--ease);
+}
+.pe-btn:hover{color:#fff;border-color:rgba(91,140,255,.55);background:#1a2336}
+.pe-btn:active{transform:scale(.96)}
+
+/* 不同编辑框容器的间距适配 */
+#hpList .pe-tools{padding:0 12px 10px;margin-top:-4px}
+.chain-prompt .pe-tools{margin-top:5px}
+#qPromptFields .pe-tools{margin-top:5px}
+.ai-seg-card .pe-tools{margin-top:5px}
+.ai-seg-existing .pe-tools{margin-top:5px}
+.ai-section > .pe-tools{margin-top:5px}
+#aiResultView > .pe-tools{margin-top:-4px}
+
+/* 放大编辑弹窗 */
+#promptModal .modal.pe-modal{width:min(1180px,96vw);height:min(86vh,820px)}
+#promptModal .modal-head h4{min-width:0;display:flex;align-items:center;gap:8px}
+.pe-modal-sub{font-size:11.5px;font-weight:400;color:var(--muted);padding:2px 8px;border-radius:999px;border:1px solid var(--line);background:#0d121c;white-space:nowrap}
+.pe-modal-sub:empty{display:none}
+#promptModal .pe-body{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+#promptModal .pe-body .hl-editor{flex:1;min-height:0;display:flex}
+#promptModal #promptBig{flex:1;width:100%;height:auto;min-height:320px;resize:none}
+#promptModal.modal-fullscreen .modal.pe-modal{height:100%}
+#promptModal.modal-fullscreen .pe-body{padding:16px 22px}
+#promptModal .pe-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+#promptModal .pe-hint{flex:1;min-width:140px}
+#promptModal .pe-foot-right{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}
+#promptModal .pe-foot-right .char-pill{height:24px;display:inline-flex;align-items:center;padding:0 9px}
+
+@media (max-width:640px){
+  #promptModal.modal-fullscreen .pe-body{padding:12px}
+  #promptModal .pe-foot{padding:10px 12px}
+}

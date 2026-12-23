@@ -1,11 +1,21 @@
-<!-- 提示词放大编辑 -->
-<div class="modal-mask" id="promptModal">
-  <div class="modal">
-    <div class="modal-head"><h4>放大编辑提示词</h4><button class="link-btn" id="btnPromptModalClose">关闭</button></div>
-    <div class="modal-body"><textarea id="promptBig" class="big-textarea" spellcheck="false" placeholder="在这里放大编辑提示词…"></textarea></div>
-    <div class="modal-foot">
-      <button class="btn gray small" id="btnPromptModalCancel">取消</button>
-      <button class="btn primary small" id="btnPromptModalApply">应用到编辑框</button>
+<!-- 提示词放大 / 全屏编辑 -->
+<div class="modal-mask top-z" id="promptModal">
+  <div class="modal pe-modal">
+    <div class="modal-head">
+      <h4><span id="promptModalTitle">放大编辑提示词</span><span class="pe-modal-sub" id="promptModalSub"></span></h4>
+      <div class="modal-head-acts">
+        <button class="link-btn" id="btnPromptFullscreen" title="全屏显示" aria-label="全屏显示" aria-pressed="false">⤢ 全屏</button>
+        <button class="link-btn" id="btnPromptModalClose">关闭</button>
+      </div>
+    </div>
+    <div class="modal-body pe-body"><textarea id="promptBig" class="big-textarea" spellcheck="false" placeholder="在这里放大编辑提示词…"></textarea></div>
+    <div class="modal-foot pe-foot">
+      <span class="hintline pe-hint" id="promptModalHint">Ctrl+Enter 应用到编辑框 · Esc 关闭</span>
+      <span class="pe-foot-right">
+        <span class="char-pill" id="promptBigCount" title="当前编辑字数">0 字</span>
+        <button class="btn gray small" id="btnPromptModalCancel">取消</button>
+        <button class="btn primary small" id="btnPromptModalApply">应用到编辑框</button>
+      </span>
     </div>
   </div>
 </div>

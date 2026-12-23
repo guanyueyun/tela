@@ -9,6 +9,7 @@ async function init(){
   }
   mountHighlight($("#prompt"));
   mountHighlight($("#promptBig"));
+  initPromptExpand();
   initVoiceRef();
   initVoiceExtract();
   initPhotoPreview();
@@ -57,8 +58,10 @@ async function init(){
     importInput.value = "";
   };
 
-  // 提示词放大编辑
-  $("#btnPromptExpand").onclick = openPromptModal;
+  // 提示词放大 / 全屏编辑
+  $("#btnPromptExpand").onclick = () => openPromptModal();
+  const btnPromptFsEdit = $("#btnPromptFullscreenEdit");
+  if (btnPromptFsEdit) btnPromptFsEdit.onclick = () => openPromptModal({ fullscreen: true });
   $("#btnPromptModalClose").onclick = closePromptModal;
   $("#btnPromptModalCancel").onclick = closePromptModal;
   $("#btnPromptModalApply").onclick = applyPromptModal;
@@ -210,6 +213,10 @@ async function init(){
     }
     if (e.key === "Escape") {
       if ($("#confirmModal").classList.contains("open")) { closeConfirmModal(false); return; }
+      if ($("#promptModal").classList.contains("open")) {
+        if ($("#promptModal").classList.contains("modal-fullscreen") && typeof setModalFullscreen === "function") { setModalFullscreen("promptModal", "btnPromptFullscreen", false); return; }
+        closePromptModal(); return;
+      }
       if ($("#voiceExtractModal").classList.contains("open")) { closeVoiceExtractModal(); return; }
       if ($("#voicePickModal").classList.contains("open")) { closeVoicePickModal(); return; }
       if ($("#photoPreviewModal").classList.contains("open")) { closePhotoPreview(); return; }

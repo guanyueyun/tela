@@ -1,16 +1,13 @@
 /* Tela Studio · 提示词放大编辑、提示词库、导入模板与 JSON 示例 */
-/* ---------- 提示词放大编辑 ---------- */
-function openPromptModal(){
-  $("#promptBig").value = $("#prompt").value;
-  $("#promptModal").classList.add("open");
-  setTimeout(() => $("#promptBig").focus(), 60);
+/* ---------- 提示词放大 / 全屏编辑（通用实现在 prompt-expand.js） ---------- */
+function openPromptModal(opts){
+  openPromptEditor($("#prompt"), {
+    title: "主提示词",
+    fullscreen: !!(opts && opts.fullscreen),
+  });
 }
-function closePromptModal(){ $("#promptModal").classList.remove("open"); }
-function applyPromptModal(){
-  $("#prompt").value = $("#promptBig").value;
-  $("#prompt").dataset.auto = "0";
-  closePromptModal();
-}
+function closePromptModal(){ closePromptEditor(); }
+function applyPromptModal(){ applyPromptEditor(); }
 
 /* ---------- 提示词管理 ---------- */
 function renderPromptSelect(){

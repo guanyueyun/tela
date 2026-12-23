@@ -616,7 +616,10 @@ function renderHistoryPromptBody(){
       updateHpActionButtons();
     };
   });
-  listBox.querySelectorAll("textarea.hp-ta").forEach(t => mountHighlight(t));
+  listBox.querySelectorAll("textarea.hp-ta").forEach(t => {
+    mountHighlight(t);
+    enhancePromptEditor(t, { title: t.dataset.seg === "1" ? "主提示词（第 1 段）" : `第 ${t.dataset.seg} 段提示词` });
+  });
   listBox.querySelectorAll("[data-cpseg]").forEach(btn => btn.onclick = async () => {
     const idx = parseInt(btn.dataset.cpseg, 10);
     const seg = _hpSegs.find(x => x.index === idx);

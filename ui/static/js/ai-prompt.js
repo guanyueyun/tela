@@ -352,6 +352,12 @@ function renderAiSegCards(){
     </div>`;
   }
   box.innerHTML = html;
+  box.querySelectorAll("[data-ai-seg-desc]").forEach(ta => {
+    enhancePromptEditor(ta, { title: `第 ${ta.dataset.aiSegDesc} 段描述` });
+  });
+  box.querySelectorAll("[data-ai-seg-existing]").forEach(ta => {
+    enhancePromptEditor(ta, { title: `第 ${ta.dataset.aiSegExisting} 段现有提示词` });
+  });
   box.querySelectorAll("[data-ai-gen-seg]").forEach(btn => {
     btn.onclick = () => runAiGenerate(parseInt(btn.dataset.aiGenSeg, 10));
   });
@@ -1692,6 +1698,11 @@ function initAiPrompt(){
   if (applyAllDirectBtn) applyAllDirectBtn.onclick = applyAllAiResultsDirect;
   const resultTa = $("#aiResult");
   if (resultTa) resultTa.oninput = syncAiResultEdit;
+  if (typeof enhancePromptEditor === "function") {
+    const instrTa = $("#aiInstruction");
+    if (instrTa) enhancePromptEditor(instrTa, { title: "整体描述" });
+    if (resultTa) enhancePromptEditor(resultTa, { title: "AI 生成结果" });
+  }
   $("#btnAiGenerate").onclick = generateAiPrompt;
   const retryFailedBtn = $("#btnAiRetryFailed");
   if (retryFailedBtn) retryFailedBtn.onclick = retryFailedAiSegments;

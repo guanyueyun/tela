@@ -146,7 +146,10 @@ function renderChainPrompts(){
       openReplaceModal(parseInt(el.dataset.repidx, 10), parseInt(el.dataset.repseg, 10));
     };
   });
-  box.querySelectorAll("textarea[data-seg]").forEach(t => mountHighlight(t));
+  box.querySelectorAll("textarea[data-seg]").forEach(t => {
+    mountHighlight(t);
+    enhancePromptEditor(t, { title: `第 ${t.dataset.seg} 段提示词` });
+  });
 }
 
 function updateChainUI(){
