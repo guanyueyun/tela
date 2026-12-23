@@ -18,6 +18,7 @@ from .titles import load_titles
 from .utils import as_text, atomic_write_text, build_env, is_within_dir
 from .voice_prep import build_voice_refmod, prepare_voice_ref
 from .voice_sep import normalize_clean_mode, process_audio
+from .ai_h3_rules import dialogue_targets
 
 
 ALLOWED_VOICE_EXTS = {".wav", ".mp3", ".m4a", ".aac", ".flac", ".ogg"}
@@ -472,10 +473,10 @@ VOICE_INJECTED_DEF_RE = re.compile(
     r"(?m)^[ \t]*<Audio\s+\d+>[ \t]+is[ \t]+the[ \t]+voice-timbre[ \t]+reference[ \t]+for[ \t]+<Subject\s+\d+>[ \t]+\(S\d+\)\.[ \t]*\n?"
 )
 VOICE_INJECTED_RET_RE = re.compile(
-    r"(?m)^[ \t]*<Audio\s+\d+>[ \t]*:[ \t]*reference[ \t]+-[ \t]+<Subject\s+\d+>[ \t]+\(S\d+\)[ \t]+follows[ \t]+<Audio\s+\d+>'s[ \t]+voice[ \t]+timbre[ \t]+and[ \t]+delivery[ \t]+without[ \t]+copying[ \t]+the[ \t]+original[ \t]+signal\.[ \t]*\n?"
+    r"(?m)^[ \t]*<Audio\s+\d+>[ \t]*:[ \t]*reference[ \t]+-[^\n]*\n?"
 )
 VOICE_INJECTED_CITE_RE = re.compile(
-    r"(?m)^[ \t]*<Audio\s+\d+>[ \t]+is[ \t]+used[ \t]+strictly[ \t]+as[ \t]+the[ \t]+voice-timbre[ \t]+reference[ \t]+for[ \t]+<Subject\s+\d+>[ \t]+\(S\d+\)[ \t]+in[ \t]+this[ \t]+shot,[ \t]*without[ \t]+copying[ \t]+the[ \t]+original[ \t]+signal\.[ \t]*\n?"
+    r"(?m)^[ \t]*<Audio\s+\d+>[ \t]+is[ \t]+used[ \t]+strictly[ \t]+as[ \t]+the[ \t]+voice-timbre[ \t]+reference[^\n]*\n?"
 )
 
 
@@ -563,28 +564,123 @@ def _inject_audio_citations(text, bindings):
         return text
     cites = [
         f"<Audio {b['audio']}> is used strictly as the voice-timbre reference for "
-        f"<Subject {b['subject']}> (S{b['subject']}) in this shot, without copying the original signal."
+        f"<Subject {b['subject']}> (S{b['subject']}) in this shot, without copying its speaking rate, volume, or emotion; "
+        f"the speaking pace, volume, and tone follow the scene description."
         for b in missing
     ]
-    new_lines = lines[:start + 1] + cites + lines[start + 1:]
+    head_lines = lines[:end]
+    while head_lines and not head_lines[-1].strip():
+        head_lines.pop()
+    new_lines = head_lines + [""] + cites + [""] + lines[end:]
     return "\n".join(new_lines) + ("\n" if text.endswith("\n") else "")
 
 
-def apply_voice_prompt(prompt_text, bindings):
-    """向官方六段式提示词注入可重复执行的 Audio/Subject 绑定。"""
+def _sanitize_unbound_audio_refs(text):
+    """未绑定参考音色时清理提示词里残留的 <Audio N> 引用与 audio reference 前缀，避免悬空音频引用干扰渲染。"""
+    out = as_text(text)
+    out = re.sub(r"\[reference generation\s*\+\s*audio reference\]", "[reference generation]", out, flags=re.I)
+    out = re.sub(r"\b(?:the\s+)?bound\s+voice[- ]timbre\s+reference\b", "a natural voice", out, flags=re.I)
+    out = re.sub(r"\b(?:the\s+)?bound\s+voice\s+reference\b", "a natural voice", out, flags=re.I)
+    out = re.sub(r"\bstrictly\s+as\s+the\s+voice[- ]timbre\s+reference\b", "as the character's natural voice", out, flags=re.I)
+    out = re.sub(r"\bas\s+the\s+voice[- ]timbre\s+reference\b", "as the character's natural voice", out, flags=re.I)
+    out = re.sub(r"\bvoice[- ]timbre\s+reference\b", "natural voice", out, flags=re.I)
+    out = re.sub(r"\s*<Audio\s+\d+>", "", out, flags=re.I)
+    out = re.sub(r"\s+without\s+copying\s+the\s+original\s+(?:audio\s+)?signal", "", out, flags=re.I)
+    out = re.sub(
+        r",?\s*with\s+the\s+voice\s+timbre\s+defined\s+strictly\s+by\s+(?:a|her)\s+natural\s+voice"
+        r"(?:,\s*used\s+only\s+as\s+a\s+timbre\s+guide)?",
+        "", out, flags=re.I,
+    )
+    out = re.sub(
+        r"\bthe\s+voice\s+timbre\s+taken\s+strictly\s+from\s+(?:a|her)\s+natural\s+voice",
+        "speaking in a natural voice", out, flags=re.I,
+    )
+    out = re.sub(r",?\s*used\s+only\s+as\s+a\s+timbre\s+guide", "", out, flags=re.I)
+    out = re.sub(r"[ \t]{2,}", " ", out)
+    out = re.sub(r"\n{3,}", "\n\n", out)
+    return out.strip()
+
+
+def _insert_delivery_guard(text, frames):
+    """当提示词台词明显稀疏或重复时，在 detailed_description 末尾补充每句只念一次、不重复与轻声慢速约束。"""
+    try:
+        sec = float(frames) / 24.0
+    except (TypeError, ValueError):
+        return text
+    dlg_raw = [m.group(1).strip() for m in re.finditer(r"<d>(.*?)</d>", text, re.S | re.I)]
+    keys = []
+    dup = False
+    for raw in dlg_raw:
+        key = re.sub(r"[\s…\.。,，!！?？~～\-—、；;：:'\"“”‘’（）()\[\]【】]+", "", re.sub(r"\[[^\]]*\]", "", raw)).lower()
+        if not key:
+            continue
+        if key in keys:
+            dup = True
+            break
+        keys.append(key)
+    units = 0
+    for raw in dlg_raw:
+        s = re.sub(r"\[[^\]]*\]", "", raw)
+        units += len(re.findall(r"[\u4e00-\u9fff]", s)) + len(re.findall(r"[A-Za-z][A-Za-z'\-]*", s)) * 2
+    sparse = False
+    if sec >= 4.0 and dlg_raw:
+        t_min_lines, _t_max_lines, t_min_chars, _t_max_chars, _t_tail = dialogue_targets(sec)
+        sparse = len(keys) < t_min_lines or units < t_min_chars
+    if not (dup or sparse):
+        return text
+    guard = (
+        " Each spoken line above is uttered exactly once at a slow, relaxed, unhurried pace and a soft, quiet indoor volume; "
+        "never repeat, loop, echo, or re-say any dialogue line; after the dialogue, fill the remaining time with quiet breathing, "
+        "soft sighs, ambient room tone, and subtle physical sounds."
+    )
+    m = re.search(r"(?im)^[ \t]*overall_soundscape[ \t]*:[ \t]*$", text)
+    if m:
+        return text[:m.start()].rstrip() + guard + "\n\n" + text[m.start():]
+    return text.rstrip() + guard
+
+
+BEAT_SEP_LINE_RE = re.compile(r"(?m)^[ \t]*\|[ \t]*\|[ \t]*$")
+
+
+def split_prompt_beats(prompt_text):
+    """按 tela 多窗口提示词节拍分隔符 `||` 拆分提示词。"""
+    text = as_text(prompt_text)
+    if not text.strip():
+        return [text]
+    parts = BEAT_SEP_LINE_RE.split(text)
+    if len(parts) <= 1 and "||" in text:
+        parts = re.split(r"\s\|\|\s", text)
+    return [p.strip() for p in parts if p.strip()]
+
+
+def join_prompt_beats(beats):
+    return "\n||\n".join(b.strip() for b in beats if b.strip())
+
+
+def apply_voice_prompt(prompt_text, bindings, frames=None):
+    """向官方六段式提示词注入可重复执行的 Audio/Subject 绑定（多窗口 `||` 节拍逐段注入）。"""
+    beats = split_prompt_beats(prompt_text)
+    if len(beats) > 1:
+        # 多窗口节拍已按窗口分配台词，不再按整段时长追加稀疏台词守卫
+        return join_prompt_beats([apply_voice_prompt(b, bindings, frames=None) for b in beats])
     text = strip_voice_prompt(prompt_text)
     if not bindings:
-        return text
-    text = _ensure_audio_reference_prefix(text)
-    definitions = "\n".join(
-        f"<Audio {b['audio']}> is the voice-timbre reference for <Subject {b['subject']}> (S{b['subject']})."
-        for b in bindings
-    )
-    retention = "\n".join(
-        f"<Audio {b['audio']}>: reference - <Subject {b['subject']}> (S{b['subject']}) follows "
-        f"<Audio {b['audio']}>'s voice timbre and delivery without copying the original signal."
-        for b in bindings
-    )
-    text = _insert_voice_block(text, "subject_definitions", definitions, "summary", True)
-    text = _insert_voice_block(text, "retention_analysis", retention, "detailed_description", False)
-    return _inject_audio_citations(text, bindings)
+        text = _sanitize_unbound_audio_refs(text)
+    else:
+        text = _ensure_audio_reference_prefix(text)
+        definitions = "\n".join(
+            f"<Audio {b['audio']}> is the voice-timbre reference for <Subject {b['subject']}> (S{b['subject']})."
+            for b in bindings
+        )
+        retention = "\n".join(
+            f"<Audio {b['audio']}>: reference - <Subject {b['subject']}> (S{b['subject']}) uses only "
+            f"<Audio {b['audio']}>'s voice timbre, not its speaking rate, volume, emotion, or delivery; "
+            f"the speaking pace, volume, and tone follow the scene description, without copying the original signal."
+            for b in bindings
+        )
+        text = _insert_voice_block(text, "subject_definitions", definitions, "summary", True)
+        text = _insert_voice_block(text, "retention_analysis", retention, "detailed_description", False)
+        text = _inject_audio_citations(text, bindings)
+    if frames:
+        text = _insert_delivery_guard(text, frames)
+    return text

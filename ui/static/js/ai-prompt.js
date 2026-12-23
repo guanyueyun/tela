@@ -413,7 +413,11 @@ function renderAiValidationBox(r){
   const box = $("#aiValidationBox");
   if (!box) return;
   if (!r) { box.hidden = true; box.innerHTML = ""; return; }
-  const warns = Array.isArray(r.warnings) ? r.warnings : [];
+  const warns = Array.isArray(r.warnings) ? r.warnings.slice() : [];
+  if (r.frames && parseInt(r.frames, 10) !== currentFrames()) {
+    const rf = parseInt(r.frames, 10), cf = currentFrames();
+    warns.push(`提示词按 ${rf} 帧（${(rf/24).toFixed(1)} 秒）生成，当前渲染时长为 ${cf} 帧（${(cf/24).toFixed(1)} 秒）；时长不一致可能导致台词重复或语速异常，建议按当前时长重新生成/优化提示词`);
+  }
   const refUsed = r.ref_used || {};
   const sources = Array.isArray(refUsed.sources) ? refUsed.sources : [];
   const refHtml = sources.length
@@ -504,6 +508,7 @@ function buildCombinedAiResult(segs, modelName){
     warnings,
     ref_used: { sources, chars: refChars },
     voice_refs: voiceRefs,
+    frames: (segs[0] && _aiResultCache[String(segs[0].index)] && _aiResultCache[String(segs[0].index)].frames) || currentFrames(),
     applied: false,
   };
   _aiResultCache["all"] = combined;
@@ -892,6 +897,7 @@ async function runAiGenerateBatch(payload, targetIndices, opts){
           warnings: Array.isArray(data.warnings) ? data.warnings : [],
           ref_used: data.ref_used || { sources: [], chars: 0 },
           voice_refs: (Array.isArray(data.voice_refs) ? data.voice_refs : []).filter(v => parseInt(v.segment, 10) === segIdx),
+          frames: payload.frames,
           optimize: optimize,
           applied: false,
         };
@@ -1096,6 +1102,7 @@ async function runAiGenerate(target, opts){
       warnings: Array.isArray(data.warnings) ? data.warnings : [],
       ref_used: data.ref_used || { sources: [], chars: 0 },
       voice_refs: Array.isArray(data.voice_refs) ? data.voice_refs : [],
+      frames: payload.frames,
       optimize: optimize,
       applied: false,
     };

@@ -1,14 +1,24 @@
 # -*- coding: utf-8 -*-
-"""ffprobe / ffmpeg 媒体探测、裁剪与拼接。"""
+"""ffprobe / ffmpeg 媒体探测、裁剪、拼接与音频响度归一化。"""
 import json
 import os
+import re
 import shutil
 import subprocess
 import threading
 from pathlib import Path
 
 from .config import BASE, EXTEND_SPAN, EXTEND_STEP, FFMPEG, FFPROBE, NO_WINDOW
+from .logging_setup import get_logger
 from .utils import build_env
+
+log = get_logger("media")
+
+TARGET_LUFS = -17.0
+TARGET_TRUE_PEAK = -1.5
+_PEAK_MARGIN = 0.3
+_LOUDNESS_I_RE = re.compile(r"I:\s*(-?\d+(?:\.\d+)?)\s*LUFS")
+_LOUDNESS_PEAK_RE = re.compile(r"Peak:\s*(-?\d+(?:\.\d+)?)\s*dBFS")
 
 
 def probe_media_info(path):
@@ -149,6 +159,78 @@ def valid_span_ceil(raw):
     if raw <= EXTEND_SPAN:
         return EXTEND_SPAN
     return EXTEND_SPAN + ((raw - EXTEND_SPAN + EXTEND_STEP - 1) // EXTEND_STEP) * EXTEND_STEP
+
+
+def measure_loudness(path):
+    """用 ffmpeg ebur128 测量音频综合响度与真峰值，返回 (lufs, peak_dbfs)；失败返回 (None, None)。"""
+    try:
+        p = subprocess.run(
+            [str(FFMPEG), "-hide_banner", "-nostats", "-i", str(path),
+             "-af", "ebur128=peak=true", "-f", "null", "-"],
+            capture_output=True, timeout=120, env=build_env(), creationflags=NO_WINDOW,
+        )
+        err = (p.stderr or b"").decode("utf-8", errors="replace")
+        i_matches = _LOUDNESS_I_RE.findall(err)
+        p_matches = _LOUDNESS_PEAK_RE.findall(err)
+        lufs = float(i_matches[-1]) if i_matches else None
+        peak = float(p_matches[-1]) if p_matches else None
+        return lufs, peak
+    except Exception:
+        return None, None
+
+
+def normalize_audio_loudness(path, target_lufs=TARGET_LUFS, target_peak=TARGET_TRUE_PEAK, job=None):
+    """将成片/分段音频响度归一到目标 LUFS 并限制峰值，避免 H3 输出音量过高或削波；仅重编码音频，视频流直接复制。"""
+    path = Path(path)
+    if not path.is_file():
+        return False, "文件不存在"
+    _, has_audio = probe_media(path)
+    if not has_audio:
+        return True, "无音频轨道，跳过响度归一化"
+    lufs, peak = measure_loudness(path)
+    if lufs is None:
+        return False, "无法测量音频响度"
+    gain = target_lufs - lufs
+    if peak is not None:
+        max_gain = (target_peak - _PEAK_MARGIN) - peak
+        if gain > max_gain:
+            gain = max_gain
+    if abs(gain) < 0.25:
+        if job:
+            job.add_log(
+                f"    音频响度 {lufs:.1f} LUFS / 峰值 {peak if peak is not None else 0.0:.1f} dBFS，已在目标范围，跳过归一化"
+            )
+        return True, ""
+    tmp = path.with_name(f".{path.stem}.norm.mp4")
+    try:
+        cmd = [
+            str(FFMPEG), "-y", "-hide_banner", "-loglevel", "error", "-i", str(path),
+            "-map", "0:v:0", "-map", "0:a:0", "-c:v", "copy",
+            "-af", f"volume={gain:.2f}dB", "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+            "-movflags", "+faststart", str(tmp),
+        ]
+        p = subprocess.run(cmd, capture_output=True, timeout=300, env=build_env(), creationflags=NO_WINDOW)
+        if p.returncode != 0 or not tmp.is_file() or tmp.stat().st_size <= 0:
+            err = (p.stderr or b"").decode("utf-8", errors="replace").strip()
+            return False, err.splitlines()[-1] if err else f"ffmpeg 退出码 {p.returncode}"
+        os.replace(tmp, path)
+        if job:
+            job.add_log(
+                f"    音频响度归一化：{lufs:.1f} LUFS → 目标 {target_lufs:.1f} LUFS"
+                f"（增益 {gain:+.1f} dB，原峰值 {peak if peak is not None else 0.0:.1f} dBFS）"
+            )
+        log.info(
+            "音频响度归一化完成: %s %.1f→%.1f LUFS gain=%+.2f dB peak=%.1f",
+            path.name, lufs, target_lufs, gain, peak if peak is not None else 0.0,
+        )
+        return True, ""
+    except Exception as e:
+        return False, str(e)
+    finally:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def merge_segments(seg_files, out_file, fade=None, job=None):

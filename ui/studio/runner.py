@@ -11,7 +11,7 @@ from .logging_setup import get_logger
 from .utils import as_text, build_env, is_within_dir
 from .titles import set_single_title
 from .command import build_cmd
-from .media import locked_span, merge_segments, trim_video_frames, valid_span_ceil, video_frame_count
+from .media import locked_span, merge_segments, normalize_audio_loudness, trim_video_frames, valid_span_ceil, video_frame_count
 from .history import save_job_meta, seg_url, write_manifest
 
 
@@ -195,6 +195,10 @@ def execute_job(job):
                 job.phase = "已取消"
                 log.warning("任务已取消: job=%s 耗时=%.1fs error=%s", job.id, job.ended - job.started, job.error)
             elif code == 0 and out_file.exists():
+                ok_norm, msg_norm = normalize_audio_loudness(out_file, job=job)
+                if not ok_norm:
+                    log.warning("音频响度归一化失败（保留原始音频）: job=%s error=%s", job.id, msg_norm)
+                    job.add_log(f"    音频响度归一化失败（保留原始音频）：{msg_norm}")
                 job.status = "done"
                 job.percent = 100.0
                 job.phase = "完成"
@@ -358,6 +362,11 @@ def execute_job(job):
                           job.id, i, total, code, run_out.exists(),
                           run_out.stat().st_size if run_out.exists() else 0, job.error)
                 break
+            ok_norm, msg_norm = normalize_audio_loudness(run_out, job=job)
+            if not ok_norm:
+                log.warning("分段音频响度归一化失败（保留原始音频）: job=%s 第 %d/%d 段 error=%s",
+                            job.id, i, total, msg_norm)
+                job.add_log(f"    音频响度归一化失败（保留原始音频）：{msg_norm}")
             if span:
                 ok, msg = trim_video_frames(run_out, seg_tmp, span, span + job.frames, job=job)
                 try:
@@ -455,6 +464,10 @@ def execute_job(job):
             job.phase = "已取消"
             log.warning("任务已取消: job=%s 正在拼接时被停止 耗时=%.1fs", job.id, job.ended - job.started)
         elif ok and merge_tmp.exists() and merge_tmp.stat().st_size > 0:
+            ok_norm, msg_norm = normalize_audio_loudness(merge_tmp, job=job)
+            if not ok_norm:
+                log.warning("成片音频响度归一化失败（保留原始音频）: job=%s error=%s", job.id, msg_norm)
+                job.add_log(f"    成片音频响度归一化失败（保留原始音频）：{msg_norm}")
             os.replace(merge_tmp, out_file)
             job.status = "done"
             job.percent = 100.0

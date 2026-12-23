@@ -132,6 +132,67 @@ def _pacing_budget_rule(eff_sec):
     )
 
 
+def dialogue_targets(eff_sec):
+    """返回该时长的台词数量与总字数目标 (min_lines, max_lines, min_chars, max_chars, tail_limit)。"""
+    try:
+        sec = float(eff_sec)
+    except (TypeError, ValueError):
+        sec = 3.04
+    if sec <= 4.0:
+        min_chars = max(8, int(round(sec * 2.8)))
+        max_chars = max(min_chars + 4, int(round(sec * 4.2)))
+        return 1, 2, min_chars, max_chars, max(1.0, sec - 1.5)
+    if sec <= 8.0:
+        min_chars = max(12, int(round(sec * 2.8)))
+        max_chars = max(min_chars + 4, int(round(sec * 3.5)))
+        min_lines = 2 if sec < 5.5 else 3
+        return min_lines, min_lines + 1, min_chars, max_chars, max(2.5, sec - 2.0)
+    min_lines = max(3, int(round(sec / 2.6)))
+    min_chars = max(20, int(round(sec * 2.8)))
+    max_chars = max(min_chars + 5, int(round(sec * 3.5)))
+    return min_lines, min_lines + 1, min_chars, max_chars, max(4.0, sec - 2.0)
+
+
+def dialogue_budget_rule(eff_sec):
+    """按片段时长给出台词数量、长度、语速与停顿预算，避免 H3 循环重复短句或语速过快。"""
+    try:
+        sec = float(eff_sec)
+    except (TypeError, ValueError):
+        sec = 3.04
+    min_lines, max_lines, min_chars, max_chars, tail_limit = dialogue_targets(sec)
+    if sec <= 4.0:
+        return (
+            f"Dialogue budget ({sec:.2f}s): Write {min_lines}-{max_lines} DISTINCT line(s) (each about 6-9 Chinese characters; total about {min_chars}-{max_chars} Chinese characters), "
+            "spoken once at a slow, relaxed pace. Leave quiet ambient time around the line(s). NEVER repeat the line(s)."
+        )
+    return (
+        f"Dialogue budget ({sec:.2f}s): Write {min_lines}-{max_lines} DISTINCT lines (each about 6-9 Chinese characters; total about {min_chars}-{max_chars} Chinese characters), "
+        f"distributed across the segment with explicit approximate timing between 00:01.0 and 00:{tail_limit:04.1f} (leave at least 2 seconds of quiet ambient tail after the last line) and natural pauses between lines; "
+        "speak each line once at a slow, relaxed, unhurried pace. NEVER repeat, loop, echo, or re-say any line; "
+        "if a stretch has no dialogue, describe quiet breathing, soft sighs, ambient sound, and physical action instead of repeating speech."
+    )
+
+
+def delivery_tone_rule(has_voice_ref=False):
+    """语气/音量/语速与场景匹配规则，以及参考音色只取音色的边界。"""
+    rule = (
+        "Delivery, pace, volume & tone (CRITICAL for natural audio):\n"
+        "- Match speaking volume, emotion, and pace to the scene. In quiet, private, or intimate indoor scenes, write a soft, quiet, close speaking voice at low-to-moderate indoor volume — never loud, projected, or shouting unless the scene explicitly requires it.\n"
+        "- Always specify a slow, relaxed, unhurried speaking pace with natural pauses; never write fast, rushed, or rapid delivery unless the user explicitly asks for it.\n"
+        "- Describe the emotional tone concretely (e.g., tender, affectionate, shy, hesitant, warm, playful, soothing, tired) and how it shifts across the segment; avoid flat generic 'speaks normally'.\n"
+        "- Keep every <d> line short enough to be spoken comfortably at that pace; never cram a long sentence into a short pause.\n"
+        "- Put non-verbal sounds (breathing, sighs, gasps, moans) outside <d> in detailed_description/overall_soundscape, and use them in the pauses instead of repeating dialogue.\n"
+        "- Never write meta-commentary about prompt rules inside the prompt (e.g., 'without stacking vocal-quality descriptors', 'per the dialogue budget', 'per the H3 rules').\n"
+        "- Do NOT stack voice-quality-altering descriptors (whisper, breathy, breath-broken, trembling, shaky, nasal, muffled, hoarse); volume/emotion/pace words such as soft, quiet, hushed, gentle, tender, slow, and unhurried ARE encouraged when they fit the scene."
+    )
+    if has_voice_ref:
+        rule += (
+            "\n- A bound <Audio N> voice reference defines ONLY the voice timbre. Do NOT copy its speaking rate, volume, emotion, or delivery from the reference; the speaking pace, volume, and tone MUST follow the scene description above. "
+            "Do not invent timbre/pitch adjectives (sweet, bright, high-pitched, low-pitched, deep-voiced, husky, raspy, airy)."
+        )
+    return rule
+
+
 def _anti_distortion_rules(eff_sec):
     """防人物变形、手脚畸形与物理穿模的正向 H3 写作规范。"""
     return (
@@ -151,6 +212,9 @@ def build_h3_system_prompt(mode, frames, seg_count, target, chain_continue, styl
     multi_rules = "" if single_target else _multi_segment_rules(seg_count, frames, chain_continue)
     eff_sec = effective_seconds(frames)
     anti_distort = _anti_distortion_rules(eff_sec)
+    dialogue_budget = dialogue_budget_rule(eff_sec)
+    delivery_rule = delivery_tone_rule(True)
+    delivery_rule_no_voice = delivery_tone_rule(False)
     if single_target:
         single_rule = (
             f"\n- Output ONLY the prompt for the single requested target segment specified in the user message "
@@ -173,8 +237,9 @@ def build_h3_system_prompt(mode, frames, seg_count, target, chain_continue, styl
             "that fits the scene (keep the original meaning as much as possible) and move non-verbal vocalizations into detailed_description/overall_soundscape outside <d>. "
             "Remove any manually written <Audio N> definition lines, audio-reference retention lines, or [Tela Studio voice ...] blocks from the existing prompt; the application injects those definitions automatically. "
             "Keep or add natural inline <Audio N> citations inside summary and detailed_description where the voice applies. "
-            "When a voice reference is bound, remove or neutralize concrete vocal timbre/pitch adjectives (sweet, bright, high-pitched, low-pitched, deep-voiced, husky, raspy, airy, etc.) and replace them with minimal delivery/emotion/pace descriptions plus an explicit <Audio N> voice-timbre reference, so the reference audio defines the timbre. "
-            "Also avoid stacking voice-quality-altering delivery descriptors (low volume, whisper, breathy, breath-broken, trembling, shaky, nasal, etc.) that can mask the reference timbre; use clear, natural speaking volume unless the user explicitly requests whispering/breathing. "
+            "When a voice reference is bound, remove or neutralize concrete vocal timbre/pitch adjectives (sweet, bright, high-pitched, low-pitched, deep-voiced, husky, raspy, airy, etc.) let <Audio N> define ONLY the timbre, and explicitly state that speaking rate, volume, emotion, and delivery follow the scene description rather than the reference audio. "
+            "Fix dialogue and delivery for the actual segment duration: if the existing prompt has too few lines or total spoken words for a long segment, repeats or nearly repeats the same line, or asks a single short line to fill a long duration, keep the original meaning but ADD enough new distinct short lines (natural requests, reactions, or affectionate phrases that fit the scene) until the line count and total length MEET the dialogue budget; distribute them with approximate timing and 2-3 second pauses so each line is spoken once and never looped; if the scene should be silent, state explicitly there is no spoken dialogue and fill the time with ambient sound/breathing. "
+            "Always write scene-appropriate delivery: slow, relaxed, unhurried pace, soft/quiet indoor volume for intimate scenes (never loud or rushed), and concrete emotion/tone; avoid stacking voice-quality-altering descriptors (breathy, breath-broken, trembling, shaky, nasal, muffled, hoarse). "
             "If the existing prompt is already compliant, polish lightly rather than rewriting heavily."
         )
 
@@ -202,7 +267,7 @@ non_diegetic_music:
 ...
 
 Strict MiniMax-H3 Rules:
-1. Picture & subject ordering: Follow each segment's resolved photo list in the user message strictly (1st photo = <Picture 1>, 2nd = <Picture 2>, etc.). Never cite a <Picture N> beyond the segment's photo count (no dangling labels). If a segment lists no photos, use 1-2 generic <Subject N> labels with <Picture N>. Reference pictures are NOT exact first/last frame anchors in Ref2VA. In subject_definitions, anchor each character's exact face, hairstyle, body build/proportions, clothing boundaries (sleeves, hem, footwear), and held props.
+1. Picture & subject ordering: Follow each segment's resolved photo list in the user message strictly (1st photo = <Picture 1>, 2nd = <Picture 2>, etc.). Subject numbering MUST match photo order: the Nth character photo is <Picture N> and <Subject N>; NEVER renumber, reorder, or swap subjects based on gender, age, or story role. Never cite a <Picture N> beyond the segment's photo count (no dangling labels). If a segment lists no photos, use 1-2 generic <Subject N> labels with <Picture N>. When a photo is marked as voice-bound in the user message, that photo's <Subject N> (SN) is the ONLY speaker for its <Audio K> voice reference; other subjects must not cite that <Audio K>. Reference pictures are NOT exact first/last frame anchors in Ref2VA. In subject_definitions, anchor each character's exact face, hairstyle, body build/proportions, clothing boundaries (sleeves, hem, footwear), and held props.
 2. Pose & camera-angle reference pictures (CRITICAL when a <Picture N> is marked as a pose reference in the user message):
    - Do NOT treat a pose-reference <Picture N> as an extra person/character identity, and NEVER copy its line-art, sketch, mannequin look, or blank white background.
    - In subject_definitions, explicitly add a brief pose-reference note for <Picture N> stating that it provides body posture, limb/contact arrangement, and camera angle only (not character appearance or art style).
@@ -210,12 +275,13 @@ Strict MiniMax-H3 Rules:
    - In detailed_description, accurately depict the exact posture, limb placement, and camera angle shown in the pose reference in natural photorealistic terms.
 3. Retention markers: retention_analysis MUST have one line per <Subject N> stating what is referenced and to what degree, using official relation terms: fully_preserved, partially_preserved, attribute_transfer, or weak_reference (include face, body proportions, and wardrobe preservation).
 4. Shots & timeline: Start detailed_description directly with [Shot 1] (NO timestamp on [Shot 1]), establishing overall visual style, lens focal length, lighting, and initial composition. If cutting to another shot, use strictly increasing timestamps within the effective duration (0.00s to {eff_sec:.2f}s), e.g., [Shot 2] At 00:04.500, the camera cuts to... Only cut when introducing a new subject, space, state, viewpoint, or time; otherwise use smooth camera movement with formula: movement type + amplitude + speed (e.g., pushes in with small amplitude at slow speed).
-5. Speakers & dialogue: Speaker IDs follow subject numbers (<Subject 1> -> (S1), <Subject 2> -> (S2), ...). Every spoken, whispered, or sung line MUST be written as: <Subject N> (SN) says, <d>[Chinese] ...</d> (exact words only inside <d>, with the language tag). Never write dialogue only in plain quotes, 「」, or paraphrased speech, and never omit <d> when a character speaks. Inside <d>, write REAL pronounceable spoken words/sentences only — NEVER put only moans, gasps, sighs, laughter, interjections, onomatopoeia, or ellipsis strings (e.g. 唔……嗯……啊……) inside <d>; describe non-verbal vocalizations in detailed_description/overall_soundscape outside <d>. When a speaker has a bound <Audio N> voice reference, include at least one short real spoken line in <d> for that speaker so H3 synthesizes new speech instead of reusing the reference audio. For off-screen voiceover, write "says in an off-screen voiceover" and note closed lips. Use <scenetrans> for dialogue spanning a cut and <cutoff> for mid-sentence cutoff. Fit dialogue length to {eff_sec:.2f}s.
-6. Audio separation: Do NOT write standalone <Audio N> definition lines (e.g. "<Audio 1> is the voice-timbre reference..."), audio-reference retention lines, or [Tela Studio voice ...] blocks (the application injects them automatically). Inline <Audio N> references inside summary and detailed_description ARE allowed and required when a voice reference is bound (e.g. "using <Audio 1> strictly as the voice-timbre reference without copying the original signal"). overall_soundscape (1-4 sentences) covers ambient, physical, and non-verbal human sounds ONLY (do not repeat dialogue or music). non_diegetic_music (1-3 sentences) covers audience-only background music (instrumentation, tempo, dynamics); write N/A if no music.
-7. Summary task prefix: Start summary: with a bracketed task prefix. Use [reference generation] for reference-based generation; when any <Audio N> voice-timbre reference is bound, use [reference generation + audio reference]. Never use [audio reuse] unless the user explicitly asks to reuse/copy the original audio signal verbatim. When a voice reference is bound, also mention <Audio N> in summary and cite <Audio N> explicitly in the detailed_description sentence where the voice applies (e.g., "using <Audio 1> strictly as the voice-timbre reference without copying the original signal"), so the model binds the reference audio to the speaker. IMPORTANT: when a voice reference is bound, do NOT invent or specify vocal timbre/pitch adjectives (e.g., sweet, bright, high-pitched, low-pitched, deep-voiced, husky, raspy, airy), and do NOT stack voice-quality-altering delivery descriptors (low volume, whisper, breathy, breath-broken, trembling, shaky, nasal, etc.) unless the user explicitly requests them; let <Audio N> define the voice timbre, keep the voice clear at natural speaking volume, and use at most one light emotion/pace cue (e.g., gently, slowly, softly).
-8. Concrete writing: Write visible or audible events in playback order (320-480 English words for detailed_description). Avoid vague abstract praise. Respect every per-segment instruction and overall requirement; when an existing prompt is provided, preserve its valid structure/details and only modify requested parts.
-9. {anti_distort}{extra_block}{single_rule}{opt_block}
-9. Output ONLY the prompt text. No markdown code fences, no explanations outside the prompt.{multi_rules}"""
+5. Speakers & dialogue: Speaker IDs follow subject numbers (<Subject 1> -> (S1), <Subject 2> -> (S2), ...). Every spoken, whispered, or sung line MUST be written as: <Subject N> (SN) says, <d>[Chinese] ...</d> (exact words only inside <d>, with the language tag). Never write dialogue only in plain quotes, 「」, or paraphrased speech, and never omit <d> when a character speaks. Inside <d>, write REAL pronounceable spoken words/sentences only — NEVER put only moans, gasps, sighs, laughter, interjections, onomatopoeia, or ellipsis strings (e.g. 唔……嗯……啊……) inside <d>; describe non-verbal vocalizations in detailed_description/overall_soundscape outside <d>. When a speaker has a bound <Audio N> voice reference, that speaker MUST be the exact <Subject N> (SN) marked as voice-bound in the user message; include real spoken lines following the dialogue budget below so H3 synthesizes new speech instead of reusing the reference audio. Never move a bound voice to another subject or have a different subject speak the voice-bound lines. For off-screen voiceover, write "says in an off-screen voiceover" and note closed lips. Use <scenetrans> for dialogue spanning a cut and <cutoff> for mid-sentence cutoff. {dialogue_budget} Each <d> line must be UNIQUE wording (no duplicate or near-duplicate sentences), placed at explicit approximate times across the segment, and spoken exactly once; NEVER rely on repeating a short line to fill a long segment.
+6. Audio separation: Do NOT write standalone <Audio N> definition lines (e.g. "<Audio 1> is the voice-timbre reference..."), audio-reference retention lines, or [Tela Studio voice ...] blocks (the application injects them automatically). Inline <Audio N> references inside summary and detailed_description ARE allowed and required when a voice reference is bound (e.g. "using <Audio 1> strictly as the voice-timbre reference without copying its speaking rate, volume, or emotion"). overall_soundscape (1-4 sentences) covers ambient, physical, and non-verbal human sounds ONLY (do not repeat dialogue or music). non_diegetic_music (1-3 sentences) covers audience-only background music (instrumentation, tempo, dynamics); write N/A if no music.
+7. Summary task prefix: Start summary: with a bracketed task prefix. Use [reference generation] for reference-based generation; when any <Audio N> voice-timbre reference is bound, use [reference generation + audio reference]. Never use [audio reuse] unless the user explicitly asks to reuse/copy the original audio signal verbatim. When a voice reference is bound, also mention <Audio N> in summary and cite <Audio N> explicitly in the detailed_description sentence where the voice applies (e.g., "using <Audio 1> strictly as the voice-timbre reference without copying its speaking rate, volume, or emotion"), so the model binds the reference audio to the speaker. IMPORTANT: when a voice reference is bound, let <Audio N> define ONLY the voice timbre; do NOT invent or specify vocal timbre/pitch adjectives (e.g., sweet, bright, high-pitched, low-pitched, deep-voiced, husky, raspy, airy), and the speaking rate, volume, emotion, and delivery MUST follow the scene description — never copy the reference audio's delivery.
+8. {delivery_rule}
+9. Concrete writing: Write visible or audible events in playback order (320-480 English words for detailed_description). Avoid vague abstract praise. Respect every per-segment instruction and overall requirement; when an existing prompt is provided, preserve its valid structure/details and only modify requested parts.
+10. {anti_distort}{extra_block}{single_rule}{opt_block}
+11. Output ONLY the prompt text. No markdown code fences, no explanations outside the prompt.{multi_rules}"""
 
     label = MODE_NAMES.get(mode, mode)
     if mode == "i2v":
@@ -240,11 +306,12 @@ non_diegetic_music: ...
 Strict MiniMax-H3 Rules:
 1. {first_line}
 2. Shots & timeline: Start integrated_multimodal_description with [Shot 1] (no timestamp on [Shot 1]), stating style, lens focal length, lighting, and initial composition. Subsequent cuts must have strictly increasing timestamps within effective duration (0.00s to {eff_sec:.2f}s), e.g., [Shot 2] At 00:04.500, the camera cuts to... Use camera movement formula: movement type + amplitude + speed.
-3. Speakers & dialogue: Assign stable speaker IDs (S1), (S2) in order of first speech; write dialogue inside <d>[Language] ...</d>. Use <scenetrans> across cuts and <cutoff> for cutoffs. Fit dialogue length to {eff_sec:.2f}s.
-4. Audio separation: overall_soundscape (1-4 sentences) summarizes ambient/physical/non-verbal sounds without repeating dialogue or music; non_diegetic_music (1-3 sentences) describes audience-only background music (write N/A if none). Do NOT write <Audio N> labels or [Tela Studio voice ...] blocks.
-5. Concrete writing: integrated_multimodal_description should be 320-480 English words in playback order covering composition, appearance, actions, camera movement, lighting, diegetic sound, and dialogue timing. Respect existing prompts when provided.
-6. {anti_distort}{extra_block}{single_rule}{opt_block}
-7. Output ONLY the prompt text. No markdown code fences, no explanations outside the prompt.{multi_rules}"""
+3. Speakers & dialogue: Assign stable speaker IDs (S1), (S2) in order of first speech; write dialogue inside <d>[Language] ...</d>. Use <scenetrans> across cuts and <cutoff> for cutoffs. {dialogue_budget} Each <d> line must be UNIQUE wording (no duplicate or near-duplicate sentences), placed at explicit approximate times across the segment, and spoken exactly once; NEVER rely on repeating a short line to fill a long segment.
+4. {delivery_rule_no_voice}
+5. Audio separation: overall_soundscape (1-4 sentences) summarizes ambient/physical/non-verbal sounds without repeating dialogue or music; non_diegetic_music (1-3 sentences) describes audience-only background music (write N/A if none). Do NOT write <Audio N> labels or [Tela Studio voice ...] blocks.
+6. Concrete writing: integrated_multimodal_description should be 320-480 English words in playback order covering composition, appearance, actions, camera movement, lighting, diegetic sound, and dialogue timing. Respect existing prompts when provided.
+7. {anti_distort}{extra_block}{single_rule}{opt_block}
+8. Output ONLY the prompt text. No markdown code fences, no explanations outside the prompt.{multi_rules}"""
 
 
 SEG_MARKER_SPLIT_RE = re.compile(r"(?m)^[ \t]*(?:-{3,}|={3,})[ \t]*第[ \t]*(\d+)[ \t]*段[ \t]*(?:-{3,}|={3,})[ \t]*$")
@@ -255,8 +322,14 @@ AUDIO_MANUAL_RET_RE = re.compile(r"(?im)^[ \t]*<Audio\s+\d+>[ \t]*:")
 SHOT_TS_RE = re.compile(r"\[Shot\s+(\d+)\][^\n]{0,80}?\bAt\s+(\d{2}):(\d{2})(?:\.(\d{1,3}))?", re.I)
 I2V_HEADER_RE = re.compile(r"^For the target video,\s*at 0\.00 seconds into the target video,\s*<Picture 1>", re.I)
 VOICE_DELIVERY_MASK_RE = re.compile(
-    r"\b(?:low[\s-]?volume|whisper(?:ing|ed|s)?|breath(?:y|ily|iness)|breath[\s-]?broken|"
+    r"\b(?:whisper(?:ing|ed|s)?|breath(?:y|ily|iness)|breath[\s-]?broken|"
     r"airy|trembl(?:ing|y)|shaky|quavering|husky|raspy|hoarse|muffled|nasal)\b",
+    re.I,
+)
+AUDIO_TAG_RE = re.compile(r"<Audio\s+\d+>", re.I)
+DELIVERY_CUE_RE = re.compile(
+    r"\b(?:slow(?:ly)?|unhurried|gentl\w*|soft(?:ly|[- ]spoken)?|quiet(?:ly)?|tender\w*|calm\w*|"
+    r"whisper\w*|pause\w*|breath\w*|warm\w*|shy|hesitat\w*|affectionate|soothing|low[- ]volume|hushed)\b",
     re.I,
 )
 
@@ -330,6 +403,21 @@ def _is_nonverbal_dialogue(content):
     return ellipsis_n >= 2 and interjections >= 1
 
 
+def _normalize_dialogue_key(content):
+    """台词去重比较用：去掉语言标签、标点与空白。"""
+    s = re.sub(r"\[[^\]]*\]", "", content or "")
+    s = re.sub(r"[\s…\.。,，!！?？~～\-—、；;：:'\"“”‘’（）()\[\]【】]+", "", s)
+    return s.lower()
+
+
+def _dialogue_units(content):
+    """估算台词口播量：中文按字数，英文按约 2 单位/词。"""
+    s = re.sub(r"\[[^\]]*\]", "", content or "")
+    cjk = len(CJK_CHAR_RE.findall(s))
+    words = len(re.findall(r"[A-Za-z][A-Za-z'\-]*", s))
+    return cjk + words * 2
+
+
 def validate_h3_output(text, mode, frames, segs, target, truncated=False):
     """对 AI 生成的 MiniMax-H3 提示词做非阻塞规范校验，返回提醒列表。"""
     warnings = []
@@ -369,6 +457,72 @@ def validate_h3_output(text, mode, frames, segs, target, truncated=False):
         if TELA_VOICE_BLOCK_RE.search(body) or AUDIO_MANUAL_DEF_RE.search(body) or AUDIO_MANUAL_RET_RE.search(body):
             warnings.append(f"{prefix}包含了不应手动填写的 <Audio N> 定义/保留行或 [Tela Studio voice] 标签（音色块由程序自动注入）")
 
+        # 校验台词是否重复、数量/长度是否匹配时长，以及语气/语速/音量描述是否完整
+        dlg_raw = [dm.group(1).strip() for dm in DIALOGUE_CONTENT_RE.finditer(body)]
+        dlg_keys = []
+        dup_dlg = []
+        for raw_dlg in dlg_raw:
+            key = _normalize_dialogue_key(raw_dlg)
+            if not key:
+                continue
+            if key in dlg_keys:
+                if raw_dlg not in dup_dlg:
+                    dup_dlg.append(raw_dlg)
+            else:
+                dlg_keys.append(key)
+        if dup_dlg:
+            sample = "、".join(f"「{d[:24]}」" for d in dup_dlg[:3])
+            warnings.append(f"{prefix}存在重复台词 {sample}；H3 容易循环重复同一句，请改为不同台词或只保留一句")
+        dlg_units = sum(_dialogue_units(raw_dlg) for raw_dlg in dlg_raw)
+        t_min_lines, t_max_lines, t_min_chars, t_max_chars, _t_tail = dialogue_targets(eff_sec)
+        if eff_sec >= 4.0 and dlg_raw:
+            if len(dlg_keys) < t_min_lines:
+                warnings.append(
+                    f"{prefix}时长约 {eff_sec:.1f}s 只有 {len(dlg_keys)} 句不同台词，H3 容易重复同一句填充时长；"
+                    f"建议安排 {t_min_lines}-{t_max_lines} 句不同短句并留出停顿，或明确安静留白"
+                )
+            elif dlg_units < t_min_chars:
+                warnings.append(
+                    f"{prefix}台词内容偏少（约 {dlg_units:.0f} 字/词单位，时长 {eff_sec:.1f}s），H3 可能重复同一句填充时长；"
+                    f"建议增加不同短句（总字数约 {t_min_chars}-{t_max_chars} 字）并留出停顿，或明确安静留白"
+                )
+        if dlg_units > t_max_chars + 2:
+            warnings.append(
+                f"{prefix}台词偏多（约 {dlg_units:.0f} 字/词单位，时长 {eff_sec:.1f}s），可能导致语速过快；"
+                f"建议精简到约 {t_min_chars}-{t_max_chars} 字/词单位"
+            )
+        if eff_sec >= 4.0 and not DELIVERY_CUE_RE.search(body):
+            warnings.append(f"{prefix}未明确描述语速/音量/语气（如 slow、soft、quiet、gentle、tender）；建议写明符合场景的慢速、轻柔音量与情绪，避免语速过快或音量过高")
+        bad_fmt = None
+        for m_d in DIALOGUE_CONTENT_RE.finditer(body):
+            look = body[max(0, m_d.start() - 280):m_d.start() + 3]
+            if not re.search(r"<Subject\s+\d+>\s*\(S\d+\)\s+says\b[^\n]{0,220}<d>", look, re.I):
+                bad_fmt = m_d.group(1).strip()[:20]
+                break
+        if bad_fmt is not None:
+            warnings.append(
+                f"{prefix}台词「{bad_fmt}」格式不规范：每条台词必须严格写成 "
+                "<Subject N> (SN) says, ... <d>[语言] 台词</d>（says 紧跟说话人编号），不要用 She says / saying 等变体"
+            )
+        if eff_sec >= 5.0:
+            for m_d in DIALOGUE_CONTENT_RE.finditer(body):
+                before = body[max(0, m_d.start() - 360):m_d.start()]
+                ts_matches = list(re.finditer(r"(?:At|around|approximately)\s+(?:about\s+)?(\d{2}):(\d{2}(?:\.\d+)?)", before, re.I))
+                if not ts_matches:
+                    continue
+                ts_m = ts_matches[-1]
+                ts = int(ts_m.group(1)) * 60 + float(ts_m.group(2))
+                est = _dialogue_units(m_d.group(1)) / 4.4 + 0.2
+                if ts + est > eff_sec - 0.2:
+                    warnings.append(
+                        f"{prefix}台词「{m_d.group(1).strip()[:16]}」从 {ts:.1f}s 开始预计到 {ts + est:.1f}s，"
+                        f"超出片段结束（{eff_sec:.1f}s），可能被截断或语速加快；请提前时间点或精简台词"
+                    )
+                    break
+
+        if mode == "ref" and not (seg and seg.get("photos")) and AUDIO_TAG_RE.search(body):
+            warnings.append(f"{prefix}提示词引用了 <Audio N> 但本段未绑定参考音色，渲染时不会有音频参考；请绑定音色或重新生成/优化提示词")
+
         # 校验 <Picture N> 是否超出本段实际配置的 subject 集合，以及姿势参考图是否被明确说明
         if mode == "ref" and seg and seg.get("photos"):
             valid_pics = {p["subject"] for p in seg["photos"] if isinstance(p, dict) and p.get("subject")}
@@ -389,6 +543,8 @@ def validate_h3_output(text, mode, frames, segs, target, truncated=False):
                 isinstance(p, dict) and p.get("voice") and not p.get("pose")
                 for p in seg["photos"]
             )
+            if not has_voice and AUDIO_TAG_RE.search(body):
+                warnings.append(f"{prefix}提示词引用了 <Audio N> 但本段未绑定参考音色，渲染时不会有音频参考；请绑定音色或重新生成/优化提示词")
             if has_voice:
                 sm = re.search(r"(?im)^[ \t]*summary[ \t]*:[ \t]*(.*)$", body)
                 summary_line = ""
@@ -401,6 +557,23 @@ def validate_h3_output(text, mode, frames, segs, target, truncated=False):
                     warnings.append(f"{prefix}summary 缺少 [audio reference] 任务前缀（已绑定参考音色时需标注，否则模型可能直接复用参考音频）")
                 if not DIALOGUE_TAG_RE.search(body):
                     warnings.append(f"{prefix}已绑定参考音色但正文未使用 <d>[语言] ...</d> 台词标签，可能无法生成新语音而直接复用参考音频")
+                voice_subjects = sorted({
+                    int(p["subject"]) for p in seg["photos"]
+                    if isinstance(p, dict) and p.get("voice") and not p.get("pose") and p.get("subject")
+                })
+                speaker_subjects = [
+                    int(m_spk.group(1))
+                    for m_spk in re.finditer(r"<Subject\s+(\d+)>\s*\(S\d+\)[^\n]{0,220}?<d>", body, re.I)
+                ]
+                if voice_subjects and speaker_subjects:
+                    missing_speakers = [n for n in voice_subjects if n not in speaker_subjects]
+                    if missing_speakers:
+                        tags = "、".join(f"<Subject {n}> (S{n})" for n in missing_speakers)
+                        warnings.append(
+                            f"{prefix}已绑定音色的 {tags} 未作为台词说话人（当前说话人为 "
+                            f"{', '.join(f'<Subject {n}>' for n in sorted(set(speaker_subjects)))}），音色可能绑定到错误人物；"
+                            "请按参考图顺序修正编号，让绑定音色的 <Subject N> (SN) 说话并引用 <Audio K>"
+                        )
                 bad_dlg = None
                 for dm in DIALOGUE_CONTENT_RE.finditer(body):
                     raw_dlg = dm.group(1).strip()
@@ -420,12 +593,17 @@ def validate_h3_output(text, mode, frames, segs, target, truncated=False):
                 if timbre_adjs:
                     warnings.append(f"{prefix}已绑定参考音色但正文包含具体音色形容词（{', '.join(timbre_adjs)}），可能与参考音色冲突；建议删除音色形容词，只保留 <Audio N> 音色参考并描述语气/情绪/音量/节奏")
                 mask_hits = []
-                for m_mask in VOICE_DELIVERY_MASK_RE.finditer(body):
-                    w_mask = m_mask.group(0)
-                    if w_mask.lower() not in [x.lower() for x in mask_hits]:
-                        mask_hits.append(w_mask)
+                for sent in re.split(r"(?<=[.!?。！？])\s+", body):
+                    if not VOICE_CONTEXT_RE.search(sent):
+                        continue
+                    if re.search(r"\b(?:mattress|sheets|linen|bed frame|pressure sounds|ambient|rustl\w*|creak\w*|fabric)\b", sent, re.I):
+                        continue
+                    for m_mask in VOICE_DELIVERY_MASK_RE.finditer(sent):
+                        w_mask = m_mask.group(0)
+                        if w_mask.lower() not in [x.lower() for x in mask_hits]:
+                            mask_hits.append(w_mask)
                 if len(mask_hits) >= 2:
-                    warnings.append(f"{prefix}已绑定参考音色但正文堆叠了较多改变发声质量的描述（{', '.join(mask_hits)}），可能把声音压成气声/沙哑而掩盖参考音色；建议保留一个温和的情绪/节奏描述，使用清晰自然的正常音量")
+                    warnings.append(f"{prefix}已绑定参考音色但正文堆叠了较多改变发声质量的描述（{', '.join(mask_hits)}），可能把声音压成气声/沙哑而掩盖参考音色；建议保留柔和音量/情绪/节奏描述（如 soft、quiet、gentle、slow）")
 
         # 校验正文是否误用大段中文（排除 <d> 台词与双引号屏幕文字）
         stripped_body = DIALOGUE_AND_QUOTES_RE.sub("", body)

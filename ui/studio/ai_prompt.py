@@ -17,6 +17,8 @@ from .voice_refs import strip_voice_prompt
 from .ai_h3_rules import (
     MODE_NAMES,
     build_h3_system_prompt,
+    dialogue_budget_rule,
+    dialogue_targets,
     duration_text,
     effective_seconds,
     normalize_style_preset,
@@ -57,6 +59,7 @@ _CAP_LOCK = threading.Lock()
 _UNSUPPORTED_REASONING = set()
 _UNSUPPORTED_STREAM = set()
 _MODEL_MAX_TOKENS_CAP = {}
+DIALOGUE_WARN_RE = re.compile(r"存在重复台词|只有 \d+ 句不同台词|台词内容偏少|台词偏多|台词偏长|未明确描述语速/音量/语气|音色可能绑定到错误人物|台词时间点|台词.*格式不规范")
 
 
 def normalize_reasoning_effort(raw):
@@ -351,7 +354,142 @@ def _strip_leading_segment_marker(text):
     return re.sub(r"^[ \t]*(?:-{3,}|={3,})[ \t]*第[ \t]*\d+[ \t]*段[ \t]*(?:-{3,}|={3,})[ \t]*\n+", "", text).strip()
 
 
-def _append_segment_detail(lines, s, mode):
+DIALOGUE_SCRIPT_SYSTEM = """你是中文短剧台词编剧。请根据给定的场景、人物、时长与语气要求，写出恰好指定数量与字数的中文台词。
+硬性要求：
+1. 严格满足要求的句数与总字数：每句 6-9 个汉字（不含标点），总字数必须达到要求范围；不要写 3-5 字的过短句子。
+2. 每句台词必须用词不同、意思不同，禁止重复或近似重复。
+3. 台词口语化、自然、贴合人物关系、场景氛围与情绪；安静私密场景用轻柔、亲密、舒缓的短句，不要喊叫、不要激烈争吵、不要低俗直白。
+4. 只输出 JSON 字符串数组，例如 ["第一句台词", "第二句台词"]；不要输出编号、解释、markdown 代码块或其他文字。"""
+
+
+def _clean_script_line(raw):
+    s = as_text(raw).strip()
+    s = re.sub(r"^\s*(?:\d+[.、)]|[-*•])\s*", "", s)
+    s = re.sub(r"^\s*\[[^\]]*\]\s*", "", s)
+    s = s.strip().strip('"“”「」\'')
+    s = re.sub(r"\s+", " ", s)
+    return s.strip()
+
+
+def _script_units(s):
+    cjk = len(re.findall(r"[\u4e00-\u9fff]", s or ""))
+    words = len(re.findall(r"[A-Za-z][A-Za-z'\-]*", s or ""))
+    return cjk + words * 2
+
+
+def _parse_dialogue_script(text):
+    raw = as_text(text).strip()
+    raw = re.sub(r"^```[a-zA-Z]*\s*\n", "", raw)
+    raw = re.sub(r"\n```\s*$", "", raw).strip()
+    m = re.search(r"\[.*\]", raw, re.S)
+    if m:
+        try:
+            obj = json.loads(m.group(0))
+            if isinstance(obj, list):
+                return [_clean_script_line(x) for x in obj if as_text(x).strip()]
+        except Exception:
+            pass
+    out = []
+    for line in raw.splitlines():
+        s = _clean_script_line(line)
+        if s:
+            out.append(s)
+    return out
+
+
+def _segment_needs_dialogue(seg, global_instruction):
+    photos = seg.get("photos") or []
+    has_voice = any(isinstance(p, dict) and p.get("voice") and not p.get("pose") for p in photos)
+    if has_voice:
+        return True
+    blob = (seg.get("instruction") or "") + " " + (global_instruction or "")
+    if re.search(r"沉默|不要说话|不说话|无台词|没有台词|silent|no dialogue|no speech", blob, re.I):
+        return False
+    if "<d>" in (seg.get("existing") or "").lower():
+        return True
+    if re.search(r"说话|台词|对白|开口|呢喃|耳语|低语|呻吟|speak|talk|say|dialogue|whisper|murmur", blob, re.I):
+        return True
+    return False
+
+
+def _generate_dialogue_script(cfg, frames, seg, global_instruction):
+    """用一次聚焦的 AI 调用生成符合时长字数预算的台词列表，保证每句不同且字数足够，避免 H3 重复短句。"""
+    eff_sec = effective_seconds(frames)
+    min_lines, max_lines, min_chars, max_chars, _tail = dialogue_targets(eff_sec)
+    existing_raw = seg.get("existing") or ""
+    existing_lines = []
+    for m in re.finditer(r"<d>(.*?)</d>", existing_raw, re.S | re.I):
+        s = _clean_script_line(re.sub(r"^\s*\[[^\]]*\]\s*", "", m.group(1)))
+        if s and s not in existing_lines:
+            existing_lines.append(s)
+    voice_infos = []
+    for p in seg.get("photos") or []:
+        if isinstance(p, dict) and p.get("voice") and not p.get("pose"):
+            voice_infos.append(f"<Subject {p['subject']}> (S{p['subject']})，音色：{p['voice']}")
+    user_lines = [
+        f"片段时长：{duration_text(frames)}（{eff_sec:.2f} 秒）",
+        f"台词要求：恰好 {min_lines}-{max_lines} 句；每句 6-9 个汉字（不含标点）；总字数 {min_chars}-{max_chars} 个汉字。",
+        "场景整体要求：" + (global_instruction or "未填写"),
+        "本段要求：" + (seg.get("instruction") or "未填写"),
+    ]
+    if voice_infos:
+        user_lines.append("说话人：" + "；".join(voice_infos) + "（台词由该人物说出，内容与语气要贴合其音色与场景）")
+    if existing_lines:
+        user_lines.append("现有台词（保留原意与情绪，可扩写、补足或改写为足够句数，但禁止重复）：" + " / ".join(existing_lines))
+    if existing_raw:
+        user_lines.append("现有提示词节选（仅供把握场景与人物，不要照抄结构）：\n" + existing_raw[:900])
+    user_lines.append("请直接输出 JSON 字符串数组，不要输出其他内容。")
+    user = "\n".join(user_lines)
+    best = []
+    for attempt in range(3):
+        try:
+            text, _tr = _chat_completion(cfg, DIALOGUE_SCRIPT_SYSTEM, user, 1024)
+        except Exception as e:
+            log.warning("AI 台词脚本生成失败（第 %d 次）: %s", attempt + 1, e)
+            continue
+        lines = _parse_dialogue_script(text)
+        uniq = []
+        for l in lines:
+            if l and l not in uniq:
+                uniq.append(l)
+        total = sum(_script_units(x) for x in uniq)
+        best_score = (len(best) >= min_lines, sum(_script_units(x) for x in best))
+        cur_score = (len(uniq) >= min_lines, total)
+        if not best or cur_score > best_score:
+            best = uniq
+        if min_lines <= len(uniq) <= max_lines + 1 and total >= min_chars:
+            log.info("AI 台词脚本生成完成: %d 句 / %d 字（目标 %d-%d 句 / %d-%d 字）",
+                     len(uniq), total, min_lines, max_lines, min_chars, max_chars)
+            return uniq
+        user += (
+            f"\n上一次返回不合格（{len(uniq)} 句，共 {total} 字）：必须恰好 {min_lines}-{max_lines} 句、"
+            f"每句 6-9 个汉字、总字数至少 {min_chars} 个汉字、不得重复。请重新输出完整 JSON 数组。"
+        )
+    log.warning("AI 台词脚本未完全达标，使用最佳结果: %d 句 / %d 字", len(best), sum(_script_units(x) for x in best))
+    return best
+
+
+def _prepare_dialogue_scripts(cfg, frames, segs, global_instruction, target):
+    """为需要台词的目标分段生成台词脚本（多段时并发）。"""
+    targets = [s for s in segs if target in ("all", s["index"]) and _segment_needs_dialogue(s, global_instruction)]
+    if not targets:
+        return {}
+    if len(targets) == 1:
+        s = targets[0]
+        return {s["index"]: _generate_dialogue_script(cfg, frames, s, global_instruction)}
+    out = {}
+    with ThreadPoolExecutor(max_workers=min(3, len(targets)), thread_name_prefix="ai-lines") as pool:
+        futs = {pool.submit(_generate_dialogue_script, cfg, frames, s, global_instruction): s["index"] for s in targets}
+        for fut in as_completed(futs):
+            idx = futs[fut]
+            try:
+                out[idx] = fut.result()
+            except Exception as e:
+                log.warning("第 %d 段台词脚本生成失败: %s", idx, e)
+    return out
+
+
+def _append_segment_detail(lines, s, mode, frames=None, dialogue_scripts=None):
     from .ai_poselib import format_pose_label
     i = s["index"]
     lines.append(f"【第 {i} 段】")
@@ -373,11 +511,18 @@ def _append_segment_detail(lines, s, mode):
                         "summary 必须以 [reference generation + audio reference] 开头并提及 <Audio N>，台词必须写成 "
                         "<Subject N> (SN) says, <d>[语言] 台词</d>；<d> 内必须是真实可读的台词句子，禁止只写呻吟/拟声词/省略号，"
                         "呻吟喘息写到正文或 overall_soundscape，否则 H3 会直接复用参考音频；"
-                        "音色由参考音色决定，正文不要写具体音色/音高形容词（如 sweet/bright/high-pitched/deep/husky/airy），"
-                        "也不要堆叠改变发声质量的描述（low volume/whisper/breathy/breath-broken/trembling/nasal 等，除非用户明确要求耳语或气声），"
-                        "默认保持清晰、自然、正常音量，最多保留一个轻微情绪/节奏描述；summary 与 detailed_description 中请用 <Audio N> 明确引用该音色参考"
-                        "（如 using <Audio 1> strictly as the voice-timbre reference without copying the original signal），"
-                        "但不要手写 <Audio N> is the voice-timbre reference... 定义行或 <Audio N>: reference - ... 保留行（由程序自动注入））"
+                        "音色只由参考音色决定，正文不要写具体音色/音高形容词（如 sweet/bright/high-pitched/deep/husky/airy）；"
+                        "但必须明确写出贴合场景的语气/情绪/音量/语速/停顿（安静私密场景用 soft/quiet/gentle/tender/slow/unhurried/with natural pauses），"
+                        "参考音色只参考音色，不要复制参考音频的语速/音量/情绪/表达方式；"
+                        "不要堆叠改变发声质量的描述（whisper/breathy/breath-broken/trembling/shaky/nasal/muffled 等，除非用户明确要求）；"
+                        "每句台词只说一次，禁止重复或循环同一句，请严格按下方「本段时长与台词节奏」的台词数量与总字数预算安排（每句约 6-9 字，按预算写足句数），句间留自然停顿，否则 H3 会重复同一句填充时长；"
+                        "summary 与 detailed_description 中请用 <Audio N> 明确引用该音色参考"
+                        "（如 using <Audio 1> strictly as the voice-timbre reference without copying its speaking rate, volume, or emotion），"
+                        "但不要手写 <Audio N> is the voice-timbre reference... 定义行或 <Audio N>: reference - ... 保留行（由程序自动注入）；"
+                        "编号必须严格按参考图顺序（第 1 张人物图 = <Picture 1> = <Subject 1>，第 2 张 = <Picture 2> = <Subject 2>），不要按性别或角色重排编号；"
+                        f"注意：这张参考图（第 {subj} 张）绑定了音色「{p['voice']}」，因此 <Subject {subj}> (S{subj}) 必须是说话人，"
+                        f"请把 <Subject {subj}> 写成与该音色相符的人物（如音色为女声则写成女性），台词只能由 <Subject {subj}> (S{subj}) 说出并引用 <Audio K>；"
+                        "其他人物不得说话，也不得引用该 <Audio K>）"
                     )
                 else:
                     parts.append(f"<Picture {subj}> / <Subject {subj}>（未绑定音色，AI 自动音色）")
@@ -401,6 +546,20 @@ def _append_segment_detail(lines, s, mode):
         lines.append("- 衔接：接续上一段末尾画面继续发展")
     else:
         lines.append("- 衔接：独立片段（不接续上一段画面）")
+    if frames:
+        eff_sec = effective_seconds(frames)
+        lines.append(
+            f"- 本段时长与台词节奏：{duration_text(frames)}；{dialogue_budget_rule(eff_sec)} "
+            "每句台词只出现一次，禁止重复；必须严格按以上台词数量与总字数预算安排（每句约 6-9 字，按预算写足句数），句间留自然停顿；语气/音量/语速必须贴合场景（安静私密场景用轻柔小声、清晰不急促，不要高音量或快速说话）。"
+        )
+    script = (dialogue_scripts or {}).get(i)
+    if script:
+        lines.append(
+            "- 本段必须使用的台词（严格按顺序全部使用，每句只说一次，不得增删改、不得重复；"
+            "每句必须写成 <Subject N> (SN) says, ... <d>[语言] 台词</d> 并放在明确时间点）："
+        )
+        for idx, line in enumerate(script, 1):
+            lines.append(f"  {idx}. {line}")
     if s["instruction"]:
         lines.append("- 本段要求：" + s["instruction"])
     else:
@@ -413,7 +572,7 @@ def _append_segment_detail(lines, s, mode):
     lines.append("")
 
 
-def build_user_message(global_instruction, mode, frames, segs, target, chain_continue, ref_context="", focus_target=None, optimize=False):
+def build_user_message(global_instruction, mode, frames, segs, target, chain_continue, ref_context="", focus_target=None, optimize=False, dialogue_scripts=None):
     lines = []
     if optimize:
         lines.append("当前任务：优化现有提示词（保留原提示词的核心剧情、人物、动作、场景、台词含义与参考图/音色用途，按 H3 规范修复结构与表达，不要无故重写或新增剧情）。")
@@ -430,6 +589,7 @@ def build_user_message(global_instruction, mode, frames, segs, target, chain_con
         f"总段数：{len(segs)}",
         f"每段时长：{duration_text(frames)}",
         "续写方式：" + ("段间续写（第 2 段起接续上一段末尾画面）" if chain_continue and len(segs) > 1 else "每段独立生成"),
+        "台词与表演：每句台词只说一次，禁止重复或循环同一句；台词数量与长度按每段时长安排（慢速、句间停顿）；语气/音量/语速需贴合场景（安静私密场景用轻柔小声、慢速不急促，避免高音量、语速过快或复制参考音频的表达方式）。",
         "",
     ]
     if focus_target is not None:
@@ -445,11 +605,11 @@ def build_user_message(global_instruction, mode, frames, segs, target, chain_con
         ts = next((s for s in segs if s["index"] == focus_target), None)
         lines.append(f"当前需要生成的目标分段配置（请严格使用本段的参考图、音色与要求）：")
         if ts is not None:
-            _append_segment_detail(lines, ts, mode)
+            _append_segment_detail(lines, ts, mode, frames, dialogue_scripts)
     else:
         lines.append("分段配置（每段的参考图与音色按该段实际生效的图片计算，请严格使用）：")
         for s in segs:
-            _append_segment_detail(lines, s, mode)
+            _append_segment_detail(lines, s, mode, frames, dialogue_scripts)
     if target == "all":
         if optimize:
             if len(segs) > 1:
@@ -984,20 +1144,153 @@ def _chat_completion(cfg, system, user, max_tokens=AI_SINGLE_MAX_TOKENS):
     raise RuntimeError("AI 返回内容为空，请重试")
 
 
+def _dialogue_warnings(warnings):
+    return [w for w in (warnings or []) if DIALOGUE_WARN_RE.search(w)]
+
+
+def _dialogue_stats(text, segs, target):
+    """统计目标提示词中的台词句数（去重）与总字数（中文按字、英文按词*2）。"""
+    chunks = []
+    if target == "all" and len(segs) > 1:
+        marks = list(re.finditer(r"(?m)^[ \t]*(?:-{3,}|={3,})[ \t]*第[ \t]*(\d+)[ \t]*段[ \t]*(?:-{3,}|={3,})[ \t]*$", text or ""))
+        if marks:
+            for i, m in enumerate(marks):
+                end = marks[i + 1].start() if i + 1 < len(marks) else len(text)
+                chunks.append(text[m.end():end])
+        else:
+            chunks = [text or ""]
+    else:
+        chunks = [text or ""]
+    total_lines = 0
+    total_units = 0
+    per = []
+    for body in chunks:
+        raw_lines = [m.group(1).strip() for m in re.finditer(r"<d>(.*?)</d>", body, re.S | re.I)]
+        keys = []
+        units = 0
+        for raw in raw_lines:
+            s = re.sub(r"\[[^\]]*\]", "", raw)
+            key = re.sub(r"[\s…\.。,，!！?？~～\-—、；;：:'\"“”‘’（）()\[\]【】]+", "", s).lower()
+            if key and key not in keys:
+                keys.append(key)
+            units += len(re.findall(r"[\u4e00-\u9fff]", s)) + len(re.findall(r"[A-Za-z][A-Za-z'\-]*", s)) * 2
+        total_lines += len(keys)
+        total_units += units
+        per.append((len(keys), units, len(raw_lines)))
+    return {"lines": total_lines, "units": total_units, "raw_lines": sum(x[2] for x in per), "per": per}
+
+
+def _build_dialogue_repair_message(original_user, draft_text, mode, frames, segs, target, stats=None, dialogue_scripts=None):
+    eff_sec = effective_seconds(frames)
+    budget = dialogue_budget_rule(eff_sec)
+    min_lines, max_lines, min_chars, max_chars, _tail = dialogue_targets(eff_sec)
+    multi = target == "all" and len(segs) > 1
+    scope = "各段" if multi else "本段"
+    voice_notes = []
+    script_notes = []
+    for s in segs:
+        if target not in ("all", s["index"]):
+            continue
+        script = (dialogue_scripts or {}).get(s["index"])
+        if script:
+            script_notes.append(
+                f"第 {s['index']} 段必须逐字使用以下指定台词（按顺序全部使用，每句只说一次，不得改字、增删或重复）："
+                + " / ".join(script)
+            )
+        for p in s.get("photos") or []:
+            if isinstance(p, dict) and p.get("voice") and not p.get("pose") and p.get("subject"):
+                voice_notes.append(
+                    f"第 {s['index']} 段：<Subject {p['subject']}> (S{p['subject']}) 绑定音色「{p['voice']}」，"
+                    f"说话人必须是 <Subject {p['subject']}> (S{p['subject']})，请把该 Subject 写成与音色相符的人物（女声写女性/男声写男性），"
+                    f"台词只能由 <Subject {p['subject']}> 说出并引用 <Audio K>，其他 Subject 不得引用该 <Audio K>；"
+                    "所有 Subject 编号必须与参考图顺序一致（第 N 张人物图 = <Picture N> = <Subject N>），不得按性别习惯重排编号。"
+                )
+    stats_line = ""
+    if stats and not multi:
+        stats_line = (
+            f"上一版实际只有 {stats['lines']} 句不同台词（共 {stats['units']} 个汉字/词单位），"
+            f"未达到本段要求：{min_lines}-{max_lines} 句不同台词、总计 {min_chars}-{max_chars} 个汉字。"
+        )
+    lines = [
+        f"上一版提示词草稿没有满足{scope}的台词与表演节奏要求。请直接输出修正后的完整提示词："
+        "保持原有分段标记、字段结构、画面/人物/姿势/参考图说明、<Picture N>/<Subject N>/<Audio N> 引用不变，只修正台词与表演描述。",
+        f"时长与预算：{duration_text(frames)}；{budget}",
+        stats_line,
+        f"必须做到：{scope}严格写 {min_lines}-{max_lines} 句不同台词，每句 6-9 个汉字，总字数必须达到 {min_chars}-{max_chars} 个汉字；"
+        "每句用词不同、只出现一次，禁止重复或循环同一句；不要只写很短（3-5 字）的句子，必须扩写为 6-9 字的完整口语句子，并按预算补足句数；"
+        "每句放在明确时间点（At/around 00:xx.x），句间留短停顿，最后一句结束时间至少早于片段结束 2 秒；"
+        "每条台词必须严格写成 <Subject N> (SN) says, ... <d>[语言] 台词</d>（says 紧跟说话人编号，不要用 She says / saying / continues 等变体）；"
+        "明确写出贴合场景的语气/情绪/音量/语速（安静私密场景用 soft/quiet/hushed、slow/unhurried、tender、low indoor volume，"
+        "不要堆叠 whisper/breathy/trembling 等改变发声质量的词，不要高音量或急促）。",
+    ]
+    lines += script_notes
+    lines += voice_notes
+    lines += [
+        "不要输出解释或 markdown 代码块。",
+        "",
+        "上一版草稿：",
+        draft_text,
+    ]
+    return "\n".join(lines)
+
+
+def _maybe_repair_dialogue(cfg, system, user, text, truncated, mode, frames, segs, target, optimize=False, dialogue_scripts=None):
+    """若台词数量/重复/长度或语气描述不符合时长预算，自动追加最多两次针对性修复请求。"""
+    warnings = validate_h3_output(text, mode, frames, segs, target, truncated=truncated)
+    bad = _dialogue_warnings(warnings)
+    if not bad:
+        return text, truncated, warnings
+    best_text, best_truncated, best_warnings, best_bad = text, truncated, warnings, bad
+    for attempt in range(2):
+        log.info(
+            "AI 提示词台词/节奏校验未通过（%d 项），自动发起第 %d 次针对性修复: target=%s stats=%s",
+            len(best_bad), attempt + 1, target, _dialogue_stats(best_text, segs, target),
+        )
+        repair_user = _build_dialogue_repair_message(
+            user, best_text, mode, frames, segs, target,
+            stats=_dialogue_stats(best_text, segs, target), dialogue_scripts=dialogue_scripts,
+        )
+        try:
+            rtext, rtrunc = _chat_completion(cfg, system, repair_user, AI_SINGLE_MAX_TOKENS)
+        except Exception as e:
+            log.warning("AI 台词修复请求失败，保留已有结果: %s", e)
+            break
+        rtext = strip_voice_prompt(rtext)
+        if target != "all":
+            rtext = _strip_leading_segment_marker(rtext)
+        else:
+            rtext = normalize_ai_output(rtext, len(segs))
+        if not rtext.strip():
+            continue
+        rwarnings = validate_h3_output(rtext, mode, frames, segs, target, truncated=rtrunc or best_truncated)
+        rbad = _dialogue_warnings(rwarnings)
+        if len(rbad) <= len(best_bad):
+            best_text, best_truncated, best_warnings, best_bad = rtext, (rtrunc or best_truncated), rwarnings, rbad
+        if not best_bad:
+            log.info("AI 台词修复完成: 台词/节奏提醒已清零（第 %d 次修复）", attempt + 1)
+            break
+        log.info("AI 台词修复后仍有 %d 项台词提醒: %s", len(best_bad), best_bad[:2])
+    return best_text, best_truncated, best_warnings
+
+
 def _generate_prompt_for_segment(cfg, mode, frames, segs, global_instruction, chain_continue,
-                                 style_preset, ref_text, target, optimize=False):
+                                 style_preset, ref_text, target, optimize=False, dialogue_scripts=None):
     """逐段生成：只请求目标分段的完整提示词，避免大批量单次输出过长触发网关超时。"""
     t0 = time.time()
     system = build_system_prompt(mode, frames, len(segs), target, chain_continue, style_preset=style_preset, optimize=optimize)
     user = build_user_message(
         global_instruction, mode, frames, segs, target, chain_continue,
-        ref_context=ref_text, focus_target=target, optimize=optimize,
+        ref_context=ref_text, focus_target=target, optimize=optimize, dialogue_scripts=dialogue_scripts,
     )
     log.info("AI 逐段%s开始: 第 %d/%d 段 system_chars=%d user_chars=%d",
              "优化" if optimize else "生成", target, len(segs), len(system), len(user))
     text, truncated = _chat_completion(cfg, system, user, AI_SINGLE_MAX_TOKENS)
     text = strip_voice_prompt(text)
     text = _strip_leading_segment_marker(text)
+    text, truncated, _w = _maybe_repair_dialogue(
+        cfg, system, user, text, truncated, mode, frames, segs, target, optimize=optimize,
+        dialogue_scripts=dialogue_scripts,
+    )
     log.info("AI 逐段%s完成: 第 %d/%d 段 耗时=%.2fs chars=%d truncated=%s",
              "优化" if optimize else "生成", target, len(segs), time.time() - t0, len(text), truncated)
     return target, text, truncated
@@ -1042,6 +1335,8 @@ def generate_ai_prompt(data):
                 use_docs=True,
                 use_few_shot=True,
             )
+        warnings = None
+        dialogue_scripts = _prepare_dialogue_scripts(cfg, frames, segs, global_instruction, target)
         if target == "all" and len(segs) > AI_PARALLEL_THRESHOLD:
             log.info("AI 段数较多（%d 段 > %d），改为逐段并发%s（并发 %d），避免单次长响应被上游断开",
                      len(segs), AI_PARALLEL_THRESHOLD, "优化" if optimize else "生成", AI_PARALLEL_WORKERS)
@@ -1053,7 +1348,7 @@ def generate_ai_prompt(data):
                     pool.submit(
                         _generate_prompt_for_segment,
                         cfg, mode, frames, segs, global_instruction, chain_continue,
-                        style_preset, ref_info["text"], s["index"], optimize,
+                        style_preset, ref_info["text"], s["index"], optimize, dialogue_scripts,
                     ): s["index"]
                     for s in segs
                 }
@@ -1084,6 +1379,7 @@ def generate_ai_prompt(data):
             user = build_user_message(
                 global_instruction, mode, frames, segs, target, chain_continue,
                 ref_context=ref_info["text"], focus_target=focus, optimize=optimize,
+                dialogue_scripts=dialogue_scripts,
             )
             max_toks = (
                 min(AI_MAX_TOKENS_CAP, max(AI_SINGLE_MAX_TOKENS, len(segs) * 3200))
@@ -1098,7 +1394,12 @@ def generate_ai_prompt(data):
                 text = normalize_ai_output(text, len(segs))
             else:
                 text = _strip_leading_segment_marker(text)
-        warnings = validate_h3_output(text, mode, frames, segs, target, truncated=truncated)
+            text, truncated, warnings = _maybe_repair_dialogue(
+                cfg, system, user, text, truncated, mode, frames, segs, target, optimize=optimize,
+                dialogue_scripts=dialogue_scripts,
+            )
+        if warnings is None:
+            warnings = validate_h3_output(text, mode, frames, segs, target, truncated=truncated)
     except Exception as e:
         log.error("AI 生成提示词失败: 耗时=%.2fs model=%s mode=%s segs=%d target=%s error=%s",
                   time.time() - t0, cfg["model"], mode, len(segs), target, e, exc_info=True)
@@ -1151,7 +1452,7 @@ def build_describe_system_prompt(mode, frames, seg_count, target, chain_continue
 要求：
 1. 使用与用户整体描述相同的语言（默认中文）。
 2. 每段描述 1–3 句话，具体写出：画面主体与动作、关键台词（写明是谁说的）、镜头运动/景别、光线与氛围；不要空泛。
-3. 生成模式：{MODE_NAMES.get(mode, mode)}；每段时长约 {frames} 帧（{frames / 24.0:.1f} 秒），台词长度必须匹配时长。
+3. 生成模式：{MODE_NAMES.get(mode, mode)}；每段时长约 {frames} 帧（{frames / 24.0:.1f} 秒），台词长度必须匹配时长：台词短而自然、语速慢、句间留停顿；长片段（≥8 秒）安排 2-4 句不同台词，禁止重复同一句；安静私密场景用轻柔小声、贴合场景的语气，避免喊叫、语速过快或高音量。
 4. 防变形与肢体稳定要求：每段只安排 1–2 个清晰连贯、节奏平稳的自然动作，明确写出人物手脚姿态或道具握持方式（如双手自然垂落、稳稳踩在地面、单手轻握麦克风），避免快速 360° 转身、剧烈肢体交缠、复杂快速手部动作或高频切镜，以免视频生成出现变形或手脚不全。
 5. 第 1 段负责建立场景与人物；后续分段：{cont_note}。
 6. 尊重每段配置的参考图与音色：有人物参考图时用人物称呼（如“女生/男生/人物 A”）；有音色绑定时只把它当作该人物声音特点的参考，不要写 <Audio> 或技术标签；不要编造不存在的参考图。

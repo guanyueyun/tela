@@ -6,6 +6,7 @@ from .config import BASE, EXTEND_SPAN, JOB_DIR, MAX_FRAMES, OUT_DIR, TELA, WINDO
 from .utils import as_text
 from .voice_prep import REFMOD_COPIES
 from .voice_refs import apply_voice_prompt, resolve_voice_bindings
+from .window_beats import ensure_window_beats
 
 INT8_REF_CKPT = BASE / "models" / "diffusion_models" / "minimax_h3_ref2va_pruned_int8_convrot.safetensors"
 INT8_SPILL_DIR = BASE / "cache" / "spill"
@@ -34,7 +35,8 @@ def build_cmd(req, job_id, prompt_text=None, out_file=None, extend_src=None, pro
     prompt_file = JOB_DIR / f"{job_id}{prompt_tag}.txt"
     bindings = resolve_voice_bindings(photos, frames=frames) if audio != "none" and mode == "ref" else []
     base_prompt = as_text(req.get("prompt", "")) if prompt_text is None else as_text(prompt_text)
-    prompt_file.write_text(apply_voice_prompt(base_prompt, bindings), encoding="utf-8")
+    base_prompt = ensure_window_beats(base_prompt, frames)
+    prompt_file.write_text(apply_voice_prompt(base_prompt, bindings, frames=frames), encoding="utf-8")
     if out_file is None:
         out_file = OUT_DIR / f"render_{job_id}.mp4"
     out_file = Path(out_file)
