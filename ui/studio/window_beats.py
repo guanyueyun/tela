@@ -172,10 +172,18 @@ def _build_beats(heads, prefix, secs, count, total_sec):
                 chosen.add(i)
         offset = k * STRIDE_SEC
         parts = []
+        untimed_dlg = 0
         for i in sorted(chosen):
             sent = sentences[i]
+            is_dlg = i in set(dlg_idx)
+            has_ts = _first_timestamp(sent) is not None
             if offset:
                 sent = _shift_timestamps(sent, offset)
+            if is_dlg and not has_ts:
+                rel_t = min(WINDOW_SEC - 1.5, 0.4 + untimed_dlg * 1.4)
+                rel_t = max(0.2, rel_t)
+                sent = f"At 00:{rel_t:06.3f}, " + sent
+                untimed_dlg += 1
             parts.append(sent)
         secs_new = dict(secs)
         secs_new[desc_key] = " ".join(parts)

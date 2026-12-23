@@ -496,7 +496,7 @@ def validate_h3_output(text, mode, frames, segs, target, truncated=False):
         bad_fmt = None
         for m_d in DIALOGUE_CONTENT_RE.finditer(body):
             look = body[max(0, m_d.start() - 280):m_d.start() + 3]
-            if not re.search(r"<Subject\s+\d+>\s*\(S\d+\)\s+says\b[^\n]{0,220}<d>", look, re.I):
+            if not re.search(r"<Subject\s+\d+>\s*\(S\d+\)\s+says\b[^\n]{0,320}<d>", look, re.I):
                 bad_fmt = m_d.group(1).strip()[:20]
                 break
         if bad_fmt is not None:
@@ -563,7 +563,7 @@ def validate_h3_output(text, mode, frames, segs, target, truncated=False):
                 })
                 speaker_subjects = [
                     int(m_spk.group(1))
-                    for m_spk in re.finditer(r"<Subject\s+(\d+)>\s*\(S\d+\)[^\n]{0,220}?<d>", body, re.I)
+                    for m_spk in re.finditer(r"<Subject\s+(\d+)>\s*\(S\d+\)[^\n]{0,320}?<d>", body, re.I)
                 ]
                 if voice_subjects and speaker_subjects:
                     missing_speakers = [n for n in voice_subjects if n not in speaker_subjects]

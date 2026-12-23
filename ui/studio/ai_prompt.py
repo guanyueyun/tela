@@ -358,7 +358,7 @@ DIALOGUE_SCRIPT_SYSTEM = """你是中文短剧台词编剧。请根据给定的�
 硬性要求：
 1. 严格满足要求的句数与总字数：每句 6-9 个汉字（不含标点），总字数必须达到要求范围；不要写 3-5 字的过短句子。
 2. 每句台词必须用词不同、意思不同，禁止重复或近似重复。
-3. 台词口语化、自然、贴合人物关系、场景氛围与情绪；安静私密场景用轻柔、亲密、舒缓的短句，不要喊叫、不要激烈争吵、不要低俗直白。
+3. 台词口语化、自然、贴合人物关系、场景氛围与情绪；安静私密场景用轻柔、亲密、舒缓的短句，不要喊叫、不要激烈争吵。台词内容必须与画面中的姿势、动作、人物状态一致，不要提到画面中不存在的动作或物件（例如画面只是相拥就不要说揉肩、倒水、走路等）。
 4. 只输出 JSON 字符串数组，例如 ["第一句台词", "第二句台词"]；不要输出编号、解释、markdown 代码块或其他文字。"""
 
 
@@ -1234,8 +1234,63 @@ def _build_dialogue_repair_message(original_user, draft_text, mode, frames, segs
     return "\n".join(lines)
 
 
+STRICT_SPEAKER_SAYS_RE = re.compile(r"<Subject\s+(\d+)>\s*\(S\d+\)\s+says\b[^\n]{0,320}<d>", re.I)
+
+
+def _normalize_dialogue_speaker_tags(text, segs, target):
+    """确保每条 <d> 前都有严格的 `<Subject N> (SN) says,` 格式；缺失时按绑定音色人物自动补全。"""
+    if not text:
+        return text
+    seg_map = {s["index"]: s for s in segs}
+
+    def voice_subject(seg):
+        if seg:
+            for p in seg.get("photos") or []:
+                if isinstance(p, dict) and p.get("voice") and not p.get("pose") and p.get("subject"):
+                    return int(p["subject"])
+        return None
+
+    def fix_body(body, seg):
+        if "<d>" not in body.lower():
+            return body
+        v_subj = voice_subject(seg)
+        out = []
+        pos = 0
+        for m in re.finditer(r"<d>", body, re.I):
+            if m.start() < pos:
+                continue
+            look = body[max(0, m.start() - 320):m.start() + 3]
+            if STRICT_SPEAKER_SAYS_RE.search(look):
+                continue
+            if v_subj is not None:
+                subj = v_subj
+            else:
+                near = re.findall(r"<Subject\s+(\d+)>", body[max(0, m.start() - 240):m.start()], re.I)
+                subj = int(near[-1]) if near else 1
+            out.append(body[pos:m.start()])
+            out.append(f"<Subject {subj}> (S{subj}) says, ")
+            pos = m.start()
+        out.append(body[pos:])
+        return "".join(out)
+
+    if target != "all" or len(segs) <= 1:
+        seg = seg_map.get(target if isinstance(target, int) else segs[0]["index"], segs[0])
+        return fix_body(text, seg)
+    marks = list(SEG_MARKER_RE.finditer(text))
+    if not marks:
+        return fix_body(text, segs[0])
+    out = [text[:marks[0].start()]]
+    for i, m in enumerate(marks):
+        end = marks[i + 1].start() if i + 1 < len(marks) else len(text)
+        idx = int(m.group(1))
+        out.append(text[m.start():m.end()])
+        out.append(fix_body(text[m.end():end], seg_map.get(idx)))
+    return "".join(out)
+
+
 def _maybe_repair_dialogue(cfg, system, user, text, truncated, mode, frames, segs, target, optimize=False, dialogue_scripts=None):
     """若台词数量/重复/长度或语气描述不符合时长预算，自动追加最多两次针对性修复请求。"""
+    text = _normalize_dialogue_speaker_tags(text, segs, target)
     warnings = validate_h3_output(text, mode, frames, segs, target, truncated=truncated)
     bad = _dialogue_warnings(warnings)
     if not bad:
