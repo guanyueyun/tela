@@ -144,6 +144,9 @@ def _build_beats(heads, prefix, secs, count, total_sec):
         return None
     dlg_idx = [i for i, s in enumerate(sentences) if re.search(r"<d>", s, re.I)]
     setup = set(range(0, min(2, len(sentences))))
+    for i, s in enumerate(sentences):
+        if "camera & anatomy anchor" in s.lower():
+            setup.add(i)
     # 每句归属窗口：台词按时间戳（无时间戳则按顺序均分），其余按时间戳或句子顺序比例
     assignment = {}
     dlg_order = 0

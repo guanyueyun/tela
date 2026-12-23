@@ -197,13 +197,18 @@ def _two_person_rules():
     """双人场景防融合、前后朝向锚定、姿态参考方向与极端姿势简化规则。"""
     return (
         "Two-Person Anatomy, Orientation & Separation Rules (CRITICAL — apply whenever two or more subjects appear together; prevents merged bodies, deformed limbs, back/front flips, and misplaced hips/buttocks):\n"
-        "- Separate bodies, clear silhouettes: Every <Subject N> is a separate human body with its own head, neck, torso, pelvis, two arms, two hands (five fingers each), two legs, and two feet. State that their bodies touch ONLY at the explicitly named contact points (e.g., his hands on her hips, her back against his chest); everywhere else a clear visible edge/contour separates their skin and limbs. NEVER write 'bodies connected/joined/merged/blended/fused', 'connection remains unbroken', 'overlapping bodies' without a boundary, or anything implying shared flesh/limbs. Where one body overlaps another, state that the nearer body cleanly occludes the farther body; no extra or shared limbs.\n"
+        "- Separate bodies, clear silhouettes: Every <Subject N> is a separate human body with its own head, neck, torso, pelvis, two arms, two hands (five fingers each), two legs, and two feet. State that their bodies touch ONLY at the explicitly named contact points (e.g., his hands on her hips, her back against his chest); everywhere else a clear visible edge/contour separates their skin and limbs. NEVER write 'bodies connected/joined/merged/blended/fused', 'connection remains unbroken', 'overlapping bodies' without a boundary, 'pressed tightly together/flush/intertwined/tangled/locked together', or anything implying shared flesh/limbs. Where one body overlaps another, state that the nearer body cleanly occludes the farther body; no extra or shared limbs. Buttocks are ALWAYS the rear surface of the pelvis on the side opposite the abdomen; never describe them on the front of the body.\n"
+        "- Reference photo bias: Character reference photos may show the subject from the front; use them ONLY for face, hair, skin, and body identity — NOT for camera angle or body orientation. Explicitly state that the camera angle and body orientation follow the pose reference and this description (e.g., 'the reference photo is front-facing, but in this shot the camera sees her back and buttocks; her chest is not visible').\n"
         "- Orientation anchors (front/back MUST be explicit): For EVERY subject, state (a) which side faces the camera (front/chest, back, left profile, or right profile), (b) where the face/head points, and (c) where the chest/breasts and buttocks/hips are relative to the camera and to the other person. Use 'faces the camera' ONLY when the face/front/chest actually points at the camera; for side views write 'her left/right profile faces the camera' or 'the camera sees her left/right side'; for rear views write 'her back and buttocks face the camera' and 'her chest faces away from the camera and is hidden'. NEVER combine 'faces the camera' with 'her back/buttocks face the camera' for the same subject. Example: 'The camera views <Subject 2> from behind: her bare back and buttocks face the camera; her chest is on the far side of her torso facing away from the camera and is completely hidden; her face is turned away/in profile.' Example: 'She sits with her back against his chest; the camera sees her back and the outer curve of her hip, NOT her front torso or chest; his hands wrap around her front and are mostly hidden behind her body from this angle.'\n"
-        "- No front/back contradictions: If a subject is back-facing / back to camera / back to the other person, NEVER also describe their chest/breasts/abdomen as visible to camera or pressed against the other person's chest, and never place their buttocks/hips on the front side of their body. For side/rear views, do NOT write 'cupping her breasts/chest from behind' or emphasize breasts/chest as visible; instead place hands on her waist, hips, or upper ribs, mostly hidden behind her torso with only forearms/hands visible at her sides, and state her chest faces away/downward and is hidden (or only the side contour of her ribcage is visible). If they face the camera, their chest/face face the camera and their back is hidden. Re-check every sentence for front/back consistency.\n"
+        "- No front/back flips: If a subject is back-facing / back to camera / back to the other person, the camera sees their back and buttocks; their chest is on the far side of their torso facing away/downward and is not directly exposed to the camera (hands may reach around to hold or cup the chest from behind, with the chest kept occluded by the torso/arms from the camera). Never place their buttocks/hips on the front side of their body. If they face the camera, their chest/face face the camera and their back is hidden. Re-check every sentence for front/back consistency.\n"
         "- Pose reference direction: Read the pose reference viewing angle (front/high/low/side/diag) and body orientation carefully. In subject_definitions and retention_analysis, explicitly state what the camera sees in the pose reference (e.g., 'rear three-quarter view: her back and buttocks face the camera, chest hidden'). If the pose reference shows a rear or side view, keep that same orientation in detailed_description; NEVER flip a rear view into a front view. Translate the pose into clear anatomical language: who is in front/behind, which way each torso faces, where knees/elbows/feet point, and which parts are occluded.\n"
         "- Safe, stable approximations for extreme poses: If the pose reference shows extreme folding or contortion (knees pulled past shoulders, torso parallel to the floor, deep backbend, legs overhead, twisted spine), describe a stable anatomically natural approximation of the same idea: knees bent at a comfortable natural angle, moderate hip hinge/forward lean, natural spine curve, joints within normal range, both feet planted or both hands braced, limbs clearly separated. Never describe impossible joint angles or limbs passing through bodies.\n"
-        "- Camera angle for two-person contact: Prefer a side or rear three-quarter medium shot that clearly shows both silhouettes and the front/back relationship; avoid top-down/overhead or straight-on front angles that hide orientation and cause body fusion. Keep both heads, shoulders, hands, hips, and at least one foot/leg of each person visible and countable in frame; crop cleanly if needed.\n"
-        "- Slow, bounded motion: Keep movements small, slow, and physically plausible; describe subtle weight shifts or gentle rocking that preserve the clear boundary between bodies; avoid rapid thrusting, deep penetration motions, twisting, or limb entanglement that can merge the bodies.\n"
+        "- Camera angle for two-person contact: Prefer a stable side or rear three-quarter medium/three-quarter shot that clearly shows both silhouettes and the front/back relationship; avoid top-down/overhead or straight-on front angles that hide orientation and cause body fusion. Frame cleanly: either full-body with both feet planted and countable inside frame, or crop cleanly at mid-thigh/waist — never force partial feet, extra legs, or cramped limbs into frame.\n"
+        "- Explicit limb map: For EACH subject, state the position of BOTH arms/hands and BOTH legs/knees/feet (left vs right) and what each contacts. Prefer simple stable positions (hands resting on waist/hips/thighs/mattress, knees apart, feet planted or braced); avoid complex limb entanglements, arms crossing over bodies, legs wrapped around the other person, or limbs hidden behind/inside the other body. Keep fingers relaxed and countable.\n"
+        "- Slow, bounded motion: Keep movements small, slow, and physically plausible; describe subtle weight shifts or gentle rocking that preserve the clear boundary between bodies; avoid rapid thrusting, deep penetration motions, twisting, limb entanglement, or bodies sliding/merging into each other.\n"
+        "- End detailed_description with one concise 'Camera & anatomy anchor' sentence restating each subject's camera-facing side, where chest/buttocks are, who is in front/behind, and that their bodies remain separate with clear contours.\n"
+        "- Anatomical reach & who-holds-whom: Every hand contact must be physically reachable from that subject's shoulder and consistent with their orientation. When someone reaches around from behind, the person BEHIND is the one whose arms wrap around to the front person's waist/ribs/chest, with hands mostly occluded — do not swap who is holding whom. For back-to-chest seated/lap poses, explicitly state: both subjects face the same direction away from the camera; she sits directly in front of him with her back against his chest; his chest faces her back; the camera views both from behind; neither turns toward the camera.\n"
+        "- Pose labels/descriptions may describe an action across the other body (e.g., 'reaching over the back to the chest'); correctly identify whose hand reaches whose body and keep left/right/front/back consistent.\n"
         "- Hands & limbs: Specify each hand's exact contact point and orientation (e.g., 'his left hand rests on her outer hip, fingers pointing forward and fully visible; his right forearm wraps around her waist and is partly occluded by her back'). Do not place hands inside/through bodies or leave them unaccounted for; keep fingers relaxed and countable."
     )
 
@@ -256,7 +261,7 @@ def build_h3_system_prompt(mode, frames, seg_count, target, chain_continue, styl
             "When a voice reference is bound, remove or neutralize concrete vocal timbre/pitch adjectives (sweet, bright, high-pitched, low-pitched, deep-voiced, husky, raspy, airy, etc.) let <Audio N> define ONLY the timbre, and explicitly state that speaking rate, volume, emotion, and delivery follow the scene description rather than the reference audio. "
             "Fix dialogue and delivery for the actual segment duration: if the existing prompt has too few lines or total spoken words for a long segment, repeats or nearly repeats the same line, or asks a single short line to fill a long duration, keep the original meaning but ADD enough new distinct short lines (natural requests, reactions, or affectionate phrases that fit the scene) until the line count and total length MEET the dialogue budget; distribute them with approximate timing and 2-3 second pauses so each line is spoken once and never looped; if the scene should be silent, state explicitly there is no spoken dialogue and fill the time with ambient sound/breathing. "
             "Always write scene-appropriate delivery: slow, relaxed, unhurried pace, soft/quiet indoor volume for intimate scenes (never loud or rushed), and concrete emotion/tone; avoid stacking voice-quality-altering descriptors (breathy, breath-broken, trembling, shaky, nasal, muffled, hoarse). "
-            "For two-person prompts, repair anatomy and orientation: state explicit front/back anchors for every subject (which side faces the camera, where face/chest/buttocks/hips are, what is occluded), remove all fusion-prone wording ('bodies connected/joined/merged', 'connection unbroken', 'overlapping bodies' without a boundary), remove front/back contradictions (e.g., back-facing but chest visible/cupped, or abdomen pressed against the other's chest while the back is against them), preserve the pose reference viewing direction (never flip a rear view to front), replace extreme contorted poses with stable natural approximations, and prefer a side or rear three-quarter camera angle with both silhouettes clearly separated. "
+            "For two-person prompts, repair anatomy and orientation: state explicit front/back anchors for every subject (which side faces the camera, where face/chest/buttocks/hips are, what is occluded), remove all fusion-prone wording ('bodies connected/joined/merged', 'connection unbroken', 'overlapping bodies' without a boundary), remove front/back contradictions (e.g., back-facing while describing face/chest as facing the camera), preserve the pose reference viewing direction (never flip a rear view to front), replace extreme contorted poses with stable natural approximations, and prefer a side or rear three-quarter camera angle with both silhouettes clearly separated. "
             "If the existing prompt is already compliant, polish lightly rather than rewriting heavily."
         )
 
@@ -351,9 +356,18 @@ FUSION_PHRASE_RE = re.compile(
     r"connection\s+(?:remains?|stays?)\s+unbroken|"
     r"bodies?\s+(?:joined|merged|fused|blended)\s+(?:together|as\s+one|into\s+one)|"
     r"merged\s+bodies?|fused\s+bodies?|shared\s+(?:limbs?|torsos?|flesh)|"
-    r"bodies?\s+blend(?:ing|ed)?\s+together|overlapping\s+bodies|bodies\s+overlapping)\b",
+    r"bodies?\s+blend(?:ing|ed)?\s+together|overlapping\s+bodies|bodies\s+overlapping|"
+    r"(?:pressed|pressing)\s+(?:tightly|flush|closely)\s+(?:together|against\s+each\s+other)|"
+    r"bodies?\s+(?:pressed|pressing)\s+(?:tightly|flush|closely)|"
+    r"bodies?\s+(?:intertwined|entwined|tangled|locked\s+together|molded\s+together|melted\s+together)|"
+    r"limbs?\s+(?:intertwined|entwined|tangled)|"
+    r"(?:joined|connected|fused)\s+at\s+the\s+(?:hips?|pelvis|waist|groin)|"
+    r"melt(?:ing|ed)?\s+into\s+(?:each\s+other|one)|"
+    r"bodies?\s+(?:sliding|merging|melting)\s+into\s+(?:each\s+other|one))\b",
     re.I,
 )
+LEG_LIMB_RE = re.compile(r"\b(?:legs?|knees?|thighs?|feet|foot|ankles?|calves)\b", re.I)
+ARM_LIMB_RE = re.compile(r"\b(?:arms?|hands?|elbows?|wrists?|fingers?|palms?)\b", re.I)
 ORIENTATION_ANCHOR_RE = re.compile(
     r"\b(?:faces?\s+(?:the\s+)?camera|facing\s+(?:the\s+)?camera|faces?\s+away\s+from\s+(?:the\s+)?camera|"
     r"facing\s+away\s+from\s+(?:the\s+)?camera|back\s+(?:faces?|is\s+to|to|toward(?:s)?)\s+(?:the\s+)?(?:camera|viewer|him|her|man|woman)|"
@@ -378,22 +392,12 @@ BACK_VIEW_RE = re.compile(
 )
 FRONT_VISIBLE_RE = re.compile(
     r"\b(?:chests?|breasts?)\s+(?:is|are|remain|stay)?\s*(?:fully\s+|clearly\s+)?"
-    r"(?:visible|shown|exposed|cupped|groped|held|pressed\s+against\s+(?:the\s+camera|his\s+chest|her\s+chest)|"
-    r"facing\s+(?:the\s+camera|him|her)|toward(?:s)?\s+the\s+camera)|"
-    r"cupping\s+(?:her|his)\s+(?:chest|breasts?)\b",
+    r"(?:visible|shown|exposed|facing\s+(?:the\s+camera|him|her)|toward(?:s)?\s+the\s+camera)\b",
     re.I,
 )
 HIDDEN_RE = re.compile(
     r"\b(?:hidden|occluded|not\s+visible|out\s+of\s+view|behind\s+(?:her|his|the)\s+(?:body|back|torso)|"
     r"away\s+from\s+the\s+camera|obscured)\b",
-    re.I,
-)
-ABDOMEN_CHEST_RE = re.compile(
-    r"\babdomen\b[^.;]{0,60}\bpressed\s+against\s+(?:his|her|the\s+other(?:'s)?)\s+(?:bare\s+)?chest\b",
-    re.I,
-)
-CUPPING_CHEST_RE = re.compile(
-    r"\b(?:cupping|cupped|cup|groping|groped|holding|holding\s+both)\s+(?:her|his)\s+(?:upper\s+|lower\s+)?(?:chest|breasts?)\b",
     re.I,
 )
 FACES_CAMERA_RE = re.compile(
@@ -604,6 +608,9 @@ def validate_h3_output(text, mode, frames, segs, target, truncated=False):
         if len(subjects) >= 2 or char_photo_cnt >= 2:
             fusion_hits = []
             for m_f in FUSION_PHRASE_RE.finditer(body):
+                pre_ctx = body[max(0, m_f.start() - 24):m_f.start()]
+                if re.search(r"\b(?:no|without|never|not|free\s+of|zero)\s*$", pre_ctx, re.I):
+                    continue
                 w = " ".join(m_f.group(0).split())
                 if w.lower() not in [x.lower() for x in fusion_hits]:
                     fusion_hits.append(w)
@@ -612,10 +619,26 @@ def validate_h3_output(text, mode, frames, segs, target, truncated=False):
                     f"{prefix}检测到易导致双人身体融合的表述（{', '.join(fusion_hits[:3])}）；"
                     "请改为明确的身体分离/接触边界描述（两具身体独立，仅在指定接触点接触，轮廓清晰，无共享肢体）"
                 )
-            if not ORIENTATION_ANCHOR_RE.search(body):
+            anchor_count = len(ORIENTATION_ANCHOR_RE.findall(body))
+            if anchor_count == 0:
                 warnings.append(
                     f"{prefix}双人提示词缺少明确的前后朝向锚点（谁面向/背对镜头、脸部/胸部/臀部相对镜头的位置与遮挡关系）；"
                     "请为每个 Subject 写明朝向，避免后背渲染成前胸、臀部跑到前面"
+                )
+            elif anchor_count < 2:
+                warnings.append(
+                    f"{prefix}双人提示词对两个 Subject 的朝向锚点不完整（仅 {anchor_count} 处）；"
+                    "请分别写明每个 Subject 面向/背对镜头的方向、脸部/胸部/臀部位置与遮挡关系"
+                )
+            if not LEG_LIMB_RE.search(body):
+                warnings.append(
+                    f"{prefix}双人提示词未明确双腿/膝盖/脚的位置与支撑点，容易肢体变形或出现多余肢体；"
+                    "请为每个 Subject 写明左右腿、膝盖、脚的位置及接触面（如膝盖分开跪在床面、双脚踩稳地面）"
+                )
+            if not ARM_LIMB_RE.search(body):
+                warnings.append(
+                    f"{prefix}双人提示词未明确双臂/双手的位置与接触点，容易手臂变形或身体融合；"
+                    "请为每个 Subject 写明左右手各自放在哪里、手指朝向与是否可见"
                 )
             for sent in re.split(r"(?<=[.!?。！？])\s+", body):
                 if FACES_CAMERA_RE.search(sent) and BACK_TO_CAMERA_RE.search(sent):
@@ -626,23 +649,13 @@ def validate_h3_output(text, mode, frames, segs, target, truncated=False):
                     break
             has_back_view = bool(BACK_VIEW_RE.search(body))
             if has_back_view:
-                if CUPPING_CHEST_RE.search(body):
-                    warnings.append(
-                        f"{prefix}双人前后朝向/遮挡风险：后视角下写了从背后捧胸/揉胸，容易把胸部渲染到背面或翻转成正面；"
-                        "请改为手放在腰部、髋部或肋骨两侧，且被她的身体遮挡、仅前臂在身体两侧可见"
-                    )
-                if ABDOMEN_CHEST_RE.search(body):
-                    warnings.append(
-                        f"{prefix}双人前后朝向描述矛盾（背对对方/镜头时又写腹部贴胸）；背对时胸部应被身体遮挡不可见，请统一朝向"
-                    )
-                else:
-                    for sent in re.split(r"(?<=[.!?。！？])\s+", body):
-                        if FRONT_VISIBLE_RE.search(sent) and not HIDDEN_RE.search(sent):
-                            warnings.append(
-                                f"{prefix}双人前后朝向描述矛盾（已写背对镜头/对方，但仍描述胸部可见或被从正面捧住）；"
-                                "背对时胸部必须被身体遮挡不可见，请统一朝向"
-                            )
-                            break
+                for sent in re.split(r"(?<=[.!?。！？])\s+", body):
+                    if FRONT_VISIBLE_RE.search(sent) and not HIDDEN_RE.search(sent):
+                        warnings.append(
+                            f"{prefix}双人前后朝向描述矛盾（已写背对镜头/对方，但仍描述胸部面向镜头或可见）；"
+                            "背对时镜头应看到后背/臀部，胸部位于身体另一侧并被身体遮挡，请统一朝向"
+                        )
+                        break
             ext_hits = []
             for m_e in EXTREME_POSE_RE.finditer(body):
                 w = " ".join(m_e.group(0).split())

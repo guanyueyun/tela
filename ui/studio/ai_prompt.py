@@ -506,6 +506,23 @@ POSE_ANGLE_GUIDE = {
 }
 
 
+def pose_orientation_hint(pose):
+    """根据姿势库名称/角度给出确定性的镜头朝向提示，避免 AI 猜错前后方向。"""
+    name = as_text(pose.get("name") or "")
+    angle = as_text(pose.get("angle") or "").strip().lower()
+    if re.search(r"后入|背后|背向|背对|俯卧|趴", name):
+        return "该姿势为背面/后侧视角：镜头看到女性后背与臀部，胸部位于身体另一侧、不直接露给镜头；男性在女性身后。"
+    if re.search(r"侧卧|侧位|侧向|立位贴身|骑乘", name) or angle in ("side", "侧面"):
+        return "该姿势为侧面视角：镜头看到两人侧面轮廓，女性背/臀朝向远离男性的一侧，胸部朝下或远离镜头不直接暴露；请写明左/右侧。"
+    if re.search(r"传教士|仰卧|面对面", name) or angle in ("front", "正面"):
+        return "该姿势为正面/前侧视角：女性仰卧或面向镜头，脸和胸部朝向镜头/上方，背部被遮挡；请明确说明。"
+    if angle in ("high", "俯视"):
+        return "该姿势为俯视视角：镜头从上往下，必须写清谁在前/后以及身体前后方向，避免前后颠倒。"
+    if angle in ("low", "仰视"):
+        return "该姿势为仰视视角：镜头从下往上，必须写清谁在前/后与谁面向/背对镜头。"
+    return "请根据姿势参考图明确镜头看到的是正面/背面/侧面以及两人前后朝向。"
+
+
 def _append_segment_detail(lines, s, mode, frames=None, dialogue_scripts=None):
     from .ai_poselib import format_pose_label
     i = s["index"]
@@ -521,8 +538,9 @@ def _append_segment_detail(lines, s, mode, frames=None, dialogue_scripts=None):
                     plabel = format_pose_label(pose) or "姿势参考"
                     angle_key = as_text(pose.get("angle") or "").strip().lower()
                     guide = POSE_ANGLE_GUIDE.get(angle_key, "请按该姿势参考图明确镜头看到的是正面/背面/侧面以及身体前后朝向")
+                    orient_hint = pose_orientation_hint(pose)
                     parts.append(
-                        f"<Picture {subj}>（【姿势与机位参考图，非人物外观参考】：{plabel}；{guide} — "
+                        f"<Picture {subj}>（【姿势与机位参考图，非人物外观参考】：{plabel}；{guide}；{orient_hint} — "
                         "仅参考人体姿势、肢体位置与机位角度，严禁沿用线条画风/人偶外观/白底，也不要作为独立人物角色 <Subject>；"
                         "若参考图是背面/后斜侧/侧面视角，提示词必须保持同一视角，禁止翻转成正面；"
                         "极端折叠或扭曲姿势请改写成稳定自然的近似姿势）"
@@ -553,10 +571,15 @@ def _append_segment_detail(lines, s, mode, frames=None, dialogue_scripts=None):
                 lines.append(
                     "- 双人解剖/朝向硬性要求：两具身体是独立个体，只在明确写出的接触点接触，其余部位轮廓分离清晰；"
                     "必须为每个 <Subject N> 写明面向/背对镜头的方向、脸部朝向、胸部与臀部相对镜头及对方的位置与遮挡关系（只有脸/胸真正朝镜头才写 faces the camera；侧面写 left/right profile faces the camera；背面写 back/buttocks face the camera 且 chest faces away from the camera，禁止同一人同时写 faces the camera 和 back/buttocks face the camera）；"
-                    "背对/侧面视角时胸部必须朝向远离镜头或下方并被身体遮挡，只可写侧肋轮廓；禁止写胸部可见、从正面/背后捧胸揉胸、腹部贴胸等矛盾描述；从背后环抱时手放在腰部、髋部或肋骨两侧且被身体遮挡；"
+                    "背对/侧面视角时，镜头看到的是后背/侧身，胸部位于身体另一侧、不直接暴露给镜头（可由后方伸来的手抚摸/覆盖，但被身体遮挡）；从背后环抱时是后面的人伸手到前面人的腰部/髋部/肋骨/胸前且被身体遮挡，前面的人手放在自己腿/床面或对方腿上；"
+                    "背向坐位/坐在怀里时必须写明：两人朝同一方向背对镜头，女性坐在男性正前方、后背贴男性胸口，男性胸口朝向女性后背，镜头从后方拍两人，两人都不转向镜头；"
                     "禁止 bodies connected/merged/fused、connection unbroken、overlapping bodies 等易融合表述；"
                     "姿势参考若是背面/侧面必须保持该视角不得翻转成正面；膝盖抵肩、躯干平行地面等极端折叠改为稳定自然近似（膝盖自然弯曲、躯干适度前倾、关节在正常范围）；"
-                    "优先侧面或后斜侧中景机位，确保两人的头、肩、手、髋和腿都能分辨清楚。"
+                    "人物参考照片可能是正面照，仅用于脸/发型/身体身份，不决定镜头角度；若姿势为背面/侧面，必须按姿势参考写背面/侧面，不能照抄参考照片的正面朝向；"
+                    "臀部永远是骨盆后侧、位于腹部背面，不得写到身体前面；"
+                    "为每个 <Subject N> 写明左右手各自位置与接触点、左右腿/膝盖/脚的位置与接触面；避免 pressed tightly/flush/intertwined/tangled/locked together 等易融合表述；"
+                    "在 detailed_description 末尾写一句 Camera & anatomy anchor 总结每个 Subject 的镜头朝向、胸部/臀部位置、谁在前/后以及两具身体保持分离；"
+                    "优先稳定的侧面或后斜侧中景/四分之三机位，画面要么全身双脚完整入镜，要么干净裁切在大腿中部/腰部，不要把残缺的脚或多余肢体硬塞进画面。"
                 )
         else:
             lines.append("- 本段参考图：未选择（请用 1-2 个通用 <Subject N> / <Picture N> 编写）")
@@ -1229,7 +1252,8 @@ def _build_dialogue_repair_message(original_user, draft_text, mode, frames, segs
                 f"第 {s['index']} 段为双人场景：必须为每个 <Subject N> 写清面向/背对镜头的方向、脸部朝向、胸部/臀部相对镜头与对方的位置及遮挡关系；"
                 "两具身体是独立个体，仅在明确指定的接触点接触，轮廓边界清晰；删除 bodies connected/merged/fused、connection unbroken、overlapping bodies 等易融合表述；"
                 "只有脸/胸真正朝向镜头才写 faces the camera；侧面写 left/right profile faces the camera；背面写 back/buttocks face the camera 且 chest faces away from the camera，禁止同一人同时写 faces the camera 与 back/buttocks face the camera；"
-                "若某人背对镜头/背对对方，其胸部必须被身体遮挡不可见，不得写胸部贴胸、从正面或背后捧胸揉胸、胸部面向镜头；从背后环抱时手放在腰部、髋部或肋骨两侧且被身体遮挡；"
+                "若某人背对镜头/背对对方，镜头看到其后背/臀部，胸部位于身体另一侧、不直接暴露给镜头（可由后方伸来的手抚摸/覆盖但被身体遮挡）；从背后环抱时是后面的人伸手到前面人的腰/髋/肋骨/胸前且被身体遮挡，前面的人手放在自己腿/床面或对方腿上；"
+                "背向坐位/坐在怀里时必须写明：两人朝同一方向背对镜头，女性坐在男性正前方、后背贴男性胸口，男性胸口朝向女性后背，镜头从后方拍两人，两人都不转向镜头；"
                 "姿势参考的背面/侧面视角不得翻转成正面；膝盖抵肩、躯干平行地面等极端折叠姿势改为稳定自然的近似（膝盖自然弯曲、躯干适度前倾）；"
                 "优先侧面或后斜侧中景机位，确保两人的头、肩、手、髋和腿都能分辨清楚。"
             )
@@ -1331,9 +1355,196 @@ def _normalize_dialogue_speaker_tags(text, segs, target):
     return "".join(out)
 
 
+FUSION_REPLACEMENTS = [
+    (r"\b(?:their\s+)?bodies?\s+(?:remaining\s+|remain\s+|are\s+|stay\s+)?connected\b", "their bodies remaining clearly separated"),
+    (r"\bconnection\s+(?:remains?|stays?)\s+unbroken\b", "contact limited to the named contact points"),
+    (r"\b(?:their\s+)?bodies?\s+(?:joined|merged|fused|blended)\s+(?:together|as\s+one|into\s+one)\b", "their bodies remaining clearly separated"),
+    (r"\bmerged\s+bodies?\b", "clearly separated bodies"),
+    (r"\bfused\s+bodies?\b", "clearly separated bodies"),
+    (r"\boverlapping\s+bodies\b", "two clearly separated bodies with the nearer body cleanly occluding the farther one"),
+    (r"\bbodies\s+overlapping\b", "two clearly separated bodies with the nearer body cleanly occluding the farther one"),
+    (r"\b(?:pressed|pressing)\s+(?:tightly|flush|closely)\s+(?:together|against\s+each\s+other)\b", "touching only at the named contact points with a clear contour between them"),
+    (r"\bbodies?\s+(?:pressed|pressing)\s+(?:tightly|flush|closely)\b", "bodies touching only at the named contact points with a clear contour"),
+    (r"\b(?:their\s+)?bodies?\s+(?:intertwined|entwined|tangled|locked\s+together|molded\s+together|melted\s+together)\b", "their bodies remaining clearly separated"),
+    (r"\blimbs?\s+(?:intertwined|entwined|tangled)\b", "limbs clearly separated"),
+    (r"\b(?:joined|connected|fused)\s+at\s+the\s+(?:hips?|pelvis|waist|groin)\b", "in close contact at the named contact point with a clear contour"),
+    (r"\bmelt(?:ing|ed)?\s+into\s+(?:each\s+other|one)\b", "remaining clearly separated"),
+    (r"\bbodies?\s+(?:sliding|merging|melting)\s+into\s+(?:each\s+other|one)\b", "bodies remaining clearly separated"),
+]
+
+
+def _replace_fusion_phrases(text):
+    out = text or ""
+    for pat, repl in FUSION_REPLACEMENTS:
+        def _sub(m, _repl=repl):
+            s = _repl
+            if m.group(0)[:1].isupper():
+                s = s[:1].upper() + s[1:]
+            return s
+        out = re.sub(pat, _sub, out, flags=re.I)
+    return out
+
+
+def _pose_orientation_category(seg):
+    for p in seg.get("photos") or []:
+        if not isinstance(p, dict) or not p.get("pose"):
+            continue
+        pose = p["pose"]
+        blob = " ".join(as_text(pose.get(k) or "") for k in ("category", "name"))
+        angle = as_text(pose.get("angle") or "").strip().lower()
+        if re.search(r"后入|背向|背后|背对|俯卧|趴|prone", blob, re.I):
+            return "rear"
+        if re.search(r"侧卧|侧位|侧向|立位贴身|骑乘", blob) or angle in ("side", "侧面"):
+            return "side"
+        if re.search(r"传教士|仰卧|面对面", blob) or angle in ("front", "正面"):
+            return "front"
+        if angle in ("diag", "斜侧"):
+            return "side"
+    return "unknown"
+
+
+def _detect_subject_roles(chunk):
+    roles = {}
+    subjects = sorted({int(x) for x in re.findall(r"<Subject\s+(\d+)>", chunk or "", re.I)})
+    if len(subjects) < 2:
+        return roles
+    defs = {}
+    for m in re.finditer(r"(?m)^[ \t]*<Subject\s+(\d+)>[ \t]*:[ \t]*(.*)$", chunk or "", re.I):
+        n = int(m.group(1))
+        if n not in defs:
+            defs[n] = m.group(2) or ""
+    female_re = re.compile(r"^\s*(?:an?\s+)?(?:adult\s+|young\s+|middle[- ]aged\s+|petite\s+|slender\s+|tall\s+|muscular\s+|lean\s+|beautiful\s+|pretty\s+|handsome\s+)*(?:woman|female|girl|lady|wife|girlfriend)\b", re.I)
+    male_re = re.compile(r"^\s*(?:an?\s+)?(?:adult\s+|young\s+|middle[- ]aged\s+|petite\s+|slender\s+|tall\s+|muscular\s+|lean\s+|beautiful\s+|pretty\s+|handsome\s+)*(?:man|male|boy|guy|husband|boyfriend)\b", re.I)
+    for n, desc in defs.items():
+        head = desc[:160]
+        if "female" not in roles and (female_re.search(head) or re.match(r"^\s*(?:she|her)\b", head, re.I)):
+            roles["female"] = n
+        if "male" not in roles and (male_re.search(head) or re.match(r"^\s*(?:he|his)\b", head, re.I)):
+            roles["male"] = n
+    if "female" not in roles or "male" not in roles:
+        for n, desc in defs.items():
+            head = desc[:220]
+            if "female" not in roles and re.search(r"\b(?:woman|female|girl|she|her)\b", head, re.I) and n != roles.get("male"):
+                roles["female"] = n
+            if "male" not in roles and re.search(r"\b(?:man|male|boy|he|his)\b", head, re.I) and n != roles.get("female"):
+                roles["male"] = n
+    rest = [n for n in subjects if n not in (roles.get("female"), roles.get("male"))]
+    if "female" not in roles and rest:
+        roles["female"] = rest.pop(0)
+    if "male" not in roles and rest:
+        roles["male"] = rest.pop(0)
+    return roles
+
+
+def _replace_prompt_section(text, headings, new_content_fn):
+    pat = re.compile(r"(?m)^[ \t]*(" + "|".join(re.escape(h) for h in headings) + r")[ \t]*(.*)$", re.I)
+    m = pat.search(text or "")
+    if not m:
+        return text
+    heading = m.group(1)
+    inline = (m.group(2) or "").strip()
+    content_start = m.start(2) if inline else m.end()
+    all_heads = (
+        "subject_definitions:", "summary:", "retention_analysis:", "detailed_description:",
+        "integrated_multimodal_description:", "overall_soundscape:", "non_diegetic_music:",
+    )
+    next_pat = re.compile(r"(?m)^[ \t]*(?:" + "|".join(re.escape(h) for h in all_heads) + r")[ \t]*", re.I)
+    nxt = next_pat.search(text, content_start)
+    end = nxt.start() if nxt else len(text)
+    body = ((inline + "\n") if inline else "") + text[content_start:end]
+    new_body = new_content_fn(body.strip())
+    prefix = text[:m.start()]
+    sep = "" if not prefix or prefix.endswith("\n\n") else ("\n" if prefix.endswith("\n") else "\n\n")
+    rest = text[end:]
+    return prefix + sep + heading + "\n" + new_body + ("\n\n" + rest.lstrip("\n") if rest.strip() else "\n")
+
+
+def _postprocess_two_person_prompt(text, segs, target):
+    """对双人提示词做确定性后处理：替换易融合表述，并在 detailed_description 末尾补充朝向/分离锚点。"""
+    if not text:
+        return text
+    seg_map = {s["index"]: s for s in segs}
+
+    def process_chunk(chunk, seg):
+        if not seg:
+            return chunk
+        char_cnt = len([p for p in (seg.get("photos") or []) if isinstance(p, dict) and not p.get("pose")])
+        if char_cnt < 2:
+            return chunk
+        out = _replace_fusion_phrases(chunk)
+        roles = _detect_subject_roles(out)
+        f_subj = roles.get("female")
+        m_subj = roles.get("male")
+        if not f_subj or not m_subj:
+            return out
+        orient = _pose_orientation_category(seg)
+        if orient == "rear":
+            anchor = (
+                f"Camera & anatomy anchor: the camera views <Subject {f_subj}> from behind/rear three-quarter; "
+                f"her back and buttocks face the camera, her chest faces away from the camera and is hidden on the far side of her torso; "
+                f"<Subject {m_subj}> is positioned behind her; both bodies remain clearly separated with distinct contours and only the named contact points touch; "
+                "the character reference photos are for identity only and do not change this viewing angle."
+            )
+        elif orient == "side":
+            anchor = (
+                f"Camera & anatomy anchor: the camera views both subjects in side profile; "
+                f"<Subject {f_subj}>'s back and buttocks are on the side away from <Subject {m_subj}>, her chest faces away/downward and is not directly exposed to the camera; "
+                f"<Subject {m_subj}> is positioned behind/beside her; both bodies remain clearly separated with distinct contours and only the named contact points touch; "
+                "the character reference photos are for identity only and do not change this viewing angle."
+            )
+        elif orient == "front":
+            anchor = (
+                f"Camera & anatomy anchor: the camera views <Subject {f_subj}> from the front/front three-quarter; "
+                f"her face and chest face the camera, her back is hidden; <Subject {m_subj}> is positioned above/in front of her; "
+                "both bodies remain clearly separated with distinct contours and only the named contact points touch; "
+                "the character reference photos are for identity only and do not change this viewing angle."
+            )
+        else:
+            return out
+
+        def add_anchor(dd):
+            dd = re.sub(r"\s*Camera\s*&\s*anatomy\s+anchor:.*$", "", dd, flags=re.I | re.S).strip()
+            return (dd + "\n" + anchor).strip() if dd else anchor
+
+        return _replace_prompt_section(out, ("detailed_description:", "integrated_multimodal_description:"), add_anchor)
+
+    if target != "all" or len(segs) <= 1:
+        idx = target if isinstance(target, int) else segs[0]["index"]
+        return process_chunk(text, seg_map.get(idx))
+    marks = list(SEG_MARKER_RE.finditer(text))
+    if not marks:
+        return process_chunk(text, segs[0])
+    parts = [text[:marks[0].start()]]
+    for i, m in enumerate(marks):
+        end = marks[i + 1].start() if i + 1 < len(marks) else len(text)
+        idx = int(m.group(1))
+        parts.append(text[m.start():m.end()])
+        parts.append(process_chunk(text[m.end():end], seg_map.get(idx)))
+    return "".join(parts)
+
+
+def postprocess_render_prompt(prompt_text, photos):
+    """渲染前对双人提示词做确定性后处理（替换易融合表述、补朝向锚点），兼容手动/旧提示词。"""
+    try:
+        from pathlib import Path
+        from .ai_poselib import lookup_pose_by_filename
+        items = []
+        for idx, p in enumerate(photos or [], 1):
+            name = Path(str(p)).name
+            pose = lookup_pose_by_filename(name)
+            items.append({"subject": idx, "pose": pose})
+        if not items:
+            return prompt_text
+        seg = {"index": 1, "photos": items}
+        return _postprocess_two_person_prompt(prompt_text, [seg], 1)
+    except Exception:
+        return prompt_text
+
+
 def _maybe_repair_dialogue(cfg, system, user, text, truncated, mode, frames, segs, target, optimize=False, dialogue_scripts=None):
     """若台词数量/重复/长度或语气描述不符合时长预算，自动追加最多两次针对性修复请求。"""
     text = _normalize_dialogue_speaker_tags(text, segs, target)
+    text = _postprocess_two_person_prompt(text, segs, target)
     warnings = validate_h3_output(text, mode, frames, segs, target, truncated=truncated)
     bad = _dialogue_warnings(warnings)
     if not bad:
@@ -1496,8 +1707,8 @@ def generate_ai_prompt(data):
                 cfg, system, user, text, truncated, mode, frames, segs, target, optimize=optimize,
                 dialogue_scripts=dialogue_scripts,
             )
-        if warnings is None:
-            warnings = validate_h3_output(text, mode, frames, segs, target, truncated=truncated)
+        text = _postprocess_two_person_prompt(text, segs, target)
+        warnings = validate_h3_output(text, mode, frames, segs, target, truncated=truncated)
     except Exception as e:
         log.error("AI 生成提示词失败: 耗时=%.2fs model=%s mode=%s segs=%d target=%s error=%s",
                   time.time() - t0, cfg["model"], mode, len(segs), target, e, exc_info=True)

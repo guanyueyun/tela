@@ -35,6 +35,9 @@ def build_cmd(req, job_id, prompt_text=None, out_file=None, extend_src=None, pro
     prompt_file = JOB_DIR / f"{job_id}{prompt_tag}.txt"
     bindings = resolve_voice_bindings(photos, frames=frames) if audio != "none" and mode == "ref" else []
     base_prompt = as_text(req.get("prompt", "")) if prompt_text is None else as_text(prompt_text)
+    if mode == "ref":
+        from .ai_prompt import postprocess_render_prompt
+        base_prompt = postprocess_render_prompt(base_prompt, photos)
     base_prompt = ensure_window_beats(base_prompt, frames)
     prompt_file.write_text(apply_voice_prompt(base_prompt, bindings, frames=frames), encoding="utf-8")
     if out_file is None:
