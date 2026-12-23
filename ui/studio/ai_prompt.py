@@ -60,7 +60,7 @@ _UNSUPPORTED_REASONING = set()
 _UNSUPPORTED_STREAM = set()
 _MODEL_MAX_TOKENS_CAP = {}
 DIALOGUE_WARN_RE = re.compile(
-    r"存在重复台词|只有 \d+ 句不同台词|台词内容偏少|台词偏多|台词偏长|未明确描述语速/音量/语气|"
+    r"存在重复台词|跨段重复台词|分段断点|只有 \d+ 句不同台词|台词内容偏少|台词偏多|台词偏长|未明确描述语速/音量/语气|"
     r"音色可能绑定到错误人物|台词时间点|台词.*格式不规范|身体融合|前后朝向|朝向锚点|朝向表述冲突|姿势描述过于极端"
 )
 
@@ -322,8 +322,11 @@ def switch_ai_model(model_id):
     return ai_status()
 
 
-def build_system_prompt(mode, frames, seg_count, target, chain_continue, style_preset="standard", optimize=False):
-    return build_h3_system_prompt(mode, frames, seg_count, target, chain_continue, style_preset=style_preset, optimize=optimize)
+def build_system_prompt(mode, frames, seg_count, target, chain_continue, style_preset="standard", optimize=False, seamless_merge=False):
+    return build_h3_system_prompt(
+        mode, frames, seg_count, target, chain_continue,
+        style_preset=style_preset, optimize=optimize, seamless_merge=seamless_merge,
+    )
 
 
 SEG_MARKER_RE = re.compile(r"^[ \t]*(?:-{3,}|={3,})[ \t]*第[ \t]*(\d+)[ \t]*段[ \t]*(?:-{3,}|={3,})[ \t]*$", re.M)
@@ -360,9 +363,10 @@ def _strip_leading_segment_marker(text):
 DIALOGUE_SCRIPT_SYSTEM = """你是中文短剧台词编剧。请根据给定的场景、人物、时长与语气要求，写出恰好指定数量与字数的中文台词。
 硬性要求：
 1. 严格满足要求的句数与总字数：每句 6-9 个汉字（不含标点），总字数必须达到要求范围；不要写 3-5 字的过短句子。
-2. 每句台词必须用词不同、意思不同，禁止重复或近似重复。
+2. 每句台词必须用词不同、意思不同，禁止重复或近似重复；也禁止与全片其他分段已使用的台词重复或近似重复。
 3. 台词口语化、自然、贴合人物关系、场景氛围与情绪；安静私密场景用轻柔、亲密、舒缓的短句，不要喊叫、不要激烈争吵。台词内容必须与画面中的姿势、动作、人物状态一致，不要提到画面中不存在的动作或物件（例如画面只是相拥就不要说揉肩、倒水、走路等）。
-4. 只输出 JSON 字符串数组，例如 ["第一句台词", "第二句台词"]；不要输出编号、解释、markdown 代码块或其他文字。"""
+4. 若提供了「上一段最后台词」，本段台词要自然承接对话语境，但禁止重复上一段说过的任何句子。
+5. 只输出 JSON 字符串数组，例如 ["第一句台词", "第二句台词"]；不要输出编号、解释、markdown 代码块或其他文字。"""
 
 
 def _clean_script_line(raw):
@@ -415,7 +419,17 @@ def _segment_needs_dialogue(seg, global_instruction):
     return False
 
 
-def _generate_dialogue_script(cfg, frames, seg, global_instruction):
+def _existing_dialogue_lines(seg):
+    out = []
+    raw = (seg or {}).get("existing") or ""
+    for m in re.finditer(r"<d>(.*?)</d>", raw, re.S | re.I):
+        s = _clean_script_line(re.sub(r"^\s*\[[^\]]*\]\s*", "", m.group(1)))
+        if s and s not in out:
+            out.append(s)
+    return out
+
+
+def _generate_dialogue_script(cfg, frames, seg, global_instruction, used_lines=None, prev_lines=None):
     """用一次聚焦的 AI 调用生成符合时长字数预算的台词列表，保证每句不同且字数足够，避免 H3 重复短句。"""
     eff_sec = effective_seconds(frames)
     min_lines, max_lines, min_chars, max_chars, _tail = dialogue_targets(eff_sec)
@@ -437,12 +451,17 @@ def _generate_dialogue_script(cfg, frames, seg, global_instruction):
     ]
     if voice_infos:
         user_lines.append("说话人：" + "；".join(voice_infos) + "（台词由该人物说出，内容与语气要贴合其音色与场景）")
+    if prev_lines:
+        user_lines.append("上一段最后台词（仅用于自然承接对话语境，本段禁止重复这些句子）：" + " / ".join(prev_lines))
+    if used_lines:
+        user_lines.append("全片前面分段已使用的台词（本段禁止重复或近似重复，必须换用不同措辞）：" + " / ".join(used_lines))
     if existing_lines:
         user_lines.append("现有台词（保留原意与情绪，可扩写、补足或改写为足够句数，但禁止重复）：" + " / ".join(existing_lines))
     if existing_raw:
         user_lines.append("现有提示词节选（仅供把握场景与人物，不要照抄结构）：\n" + existing_raw[:900])
     user_lines.append("请直接输出 JSON 字符串数组，不要输出其他内容。")
     user = "\n".join(user_lines)
+    used_keys = {_clean_script_line(x) for x in (used_lines or []) if _clean_script_line(x)}
     best = []
     for attempt in range(3):
         try:
@@ -453,7 +472,7 @@ def _generate_dialogue_script(cfg, frames, seg, global_instruction):
         lines = _parse_dialogue_script(text)
         uniq = []
         for l in lines:
-            if l and l not in uniq:
+            if l and l not in uniq and l not in used_keys:
                 uniq.append(l)
         total = sum(_script_units(x) for x in uniq)
         best_score = (len(best) >= min_lines, sum(_script_units(x) for x in best))
@@ -466,17 +485,45 @@ def _generate_dialogue_script(cfg, frames, seg, global_instruction):
             return uniq
         user += (
             f"\n上一次返回不合格（{len(uniq)} 句，共 {total} 字）：必须恰好 {min_lines}-{max_lines} 句、"
-            f"每句 6-9 个汉字、总字数至少 {min_chars} 个汉字、不得重复。请重新输出完整 JSON 数组。"
+            f"每句 6-9 个汉字、总字数至少 {min_chars} 个汉字、不得重复，也不得与已使用台词重复。请重新输出完整 JSON 数组。"
         )
     log.warning("AI 台词脚本未完全达标，使用最佳结果: %d 句 / %d 字", len(best), sum(_script_units(x) for x in best))
     return best
 
 
-def _prepare_dialogue_scripts(cfg, frames, segs, global_instruction, target):
-    """为需要台词的目标分段生成台词脚本（多段时并发）。"""
+def _prepare_dialogue_scripts(cfg, frames, segs, global_instruction, target, seamless_merge=False):
+    """为需要台词的目标分段生成台词脚本（多段时并发；无缝合并模式按顺序生成并排除前面分段已用台词）。"""
     targets = [s for s in segs if target in ("all", s["index"]) and _segment_needs_dialogue(s, global_instruction)]
     if not targets:
         return {}
+    if seamless_merge:
+        targets = sorted(targets, key=lambda s: s["index"])
+        out = {}
+        used_lines = []
+        prev_lines = []
+        # 先收集目标分段之前各段现有提示词中的台词，避免与历史台词重复
+        for s in segs:
+            if s["index"] >= targets[0]["index"]:
+                break
+            for line in _existing_dialogue_lines(s):
+                if line not in used_lines:
+                    used_lines.append(line)
+        if used_lines:
+            prev_lines = used_lines[-2:]
+        for s in targets:
+            try:
+                lines = _generate_dialogue_script(
+                    cfg, frames, s, global_instruction,
+                    used_lines=list(used_lines), prev_lines=list(prev_lines),
+                )
+                out[s["index"]] = lines
+                for line in lines:
+                    if line not in used_lines:
+                        used_lines.append(line)
+                prev_lines = lines[-2:] if lines else prev_lines
+            except Exception as e:
+                log.warning("第 %d 段台词脚本生成失败: %s", s["index"], e)
+        return out
     if len(targets) == 1:
         s = targets[0]
         return {s["index"]: _generate_dialogue_script(cfg, frames, s, global_instruction)}
@@ -523,7 +570,7 @@ def pose_orientation_hint(pose):
     return "请根据姿势参考图明确镜头看到的是正面/背面/侧面以及两人前后朝向。"
 
 
-def _append_segment_detail(lines, s, mode, frames=None, dialogue_scripts=None):
+def _append_segment_detail(lines, s, mode, frames=None, dialogue_scripts=None, seamless_merge=False, total_segs=None):
     from .ai_poselib import format_pose_label
     i = s["index"]
     lines.append(f"【第 {i} 段】")
@@ -594,7 +641,19 @@ def _append_segment_detail(lines, s, mode, frames=None, dialogue_scripts=None):
             lines.append("- 本段首帧图：未选择")
     else:
         lines.append("- 本段参考图：文生视频无需参考图")
-    if i == 1:
+    multi_total = total_segs or 0
+    if seamless_merge and (multi_total > 1 or i > 1):
+        if i == 1:
+            lines.append(
+                "- 衔接：全片第 1 段（分段视频合并已开启：结尾必须停在动作进行中，保持姿势/机位/光线/环境声连续，"
+                "便于第 2 段从最后一帧无缝接续；不要以完成动作、淡出、黑场、the end 或 final shot 收尾）"
+            )
+        else:
+            lines.append(
+                "- 衔接：无缝接续上一段最后一帧（必须保持相同的姿势/位置/机位/景别/光线/服装道具状态/环境声与动作阶段；"
+                "正文必须以 [Shot 1] 开头，紧跟一句复述当前连续状态，再推进本段新动作；禁止重新开场、禁止重置姿势、禁止重复上一段动作或台词）"
+            )
+    elif i == 1:
         lines.append("- 衔接：全片第 1 段")
     elif s.get("continue_from_prev"):
         lines.append("- 衔接：接续上一段末尾画面继续发展")
@@ -617,7 +676,10 @@ def _append_segment_detail(lines, s, mode, frames=None, dialogue_scripts=None):
     if s["instruction"]:
         lines.append("- 本段要求：" + s["instruction"])
     else:
-        lines.append("- 本段要求：未填写" + ("（第 2 段起请自然承接上一段）" if i > 1 else "（请根据整体要求创作）"))
+        default_note = "（第 2 段起请精确承接上一段结尾状态继续，不要重新开场或重复动作/台词）" if seamless_merge and i > 1 else (
+            "（第 2 段起请自然承接上一段）" if i > 1 else "（请根据整体要求创作）"
+        )
+        lines.append("- 本段要求：未填写" + default_note)
     if s["existing"]:
         lines.append("- 现有提示词（作为修改基础：保留有效结构与细节，只改动要求调整的部分）：")
         lines.append(s["existing"])
@@ -626,7 +688,7 @@ def _append_segment_detail(lines, s, mode, frames=None, dialogue_scripts=None):
     lines.append("")
 
 
-def build_user_message(global_instruction, mode, frames, segs, target, chain_continue, ref_context="", focus_target=None, optimize=False, dialogue_scripts=None):
+def build_user_message(global_instruction, mode, frames, segs, target, chain_continue, ref_context="", focus_target=None, optimize=False, dialogue_scripts=None, seamless_merge=False, prev_generated=""):
     lines = []
     if optimize:
         lines.append("当前任务：优化现有提示词（保留原提示词的核心剧情、人物、动作、场景、台词含义与参考图/音色用途，按 H3 规范修复结构与表达，不要无故重写或新增剧情）。")
@@ -638,11 +700,19 @@ def build_user_message(global_instruction, mode, frames, segs, target, chain_con
         lines += ["用户整体要求 / 全局描述：", global_instruction, ""]
     else:
         lines += ["用户整体要求：未填写（请根据各分段配置创作）", ""]
+    if seamless_merge and len(segs) > 1:
+        cont_line = (
+            f"续写方式：分段视频合并（无缝衔接）—— 全片按一条连续长镜头拆分为 {len(segs)} 段，"
+            "段间零重叠、零重复、无跳变；第 2 段起必须精确承接上一段最后一帧的姿态、位置、机位、光线、环境声与动作阶段，"
+            "禁止重新开场、禁止重复动作或台词；合并后须像一次连续生成"
+        )
+    else:
+        cont_line = "续写方式：" + ("段间续写（第 2 段起接续上一段末尾画面）" if chain_continue and len(segs) > 1 else "每段独立生成")
     lines += [
         f"生成模式：{MODE_NAMES.get(mode, mode)}",
         f"总段数：{len(segs)}",
         f"每段时长：{duration_text(frames)}",
-        "续写方式：" + ("段间续写（第 2 段起接续上一段末尾画面）" if chain_continue and len(segs) > 1 else "每段独立生成"),
+        cont_line,
         "台词与表演：每句台词只说一次，禁止重复或循环同一句；台词数量与长度按每段时长安排（慢速、句间停顿）；语气/音量/语速需贴合场景（安静私密场景用轻柔小声、慢速不急促，避免高音量、语速过快或复制参考音频的表达方式）。",
         "",
     ]
@@ -657,13 +727,37 @@ def build_user_message(global_instruction, mode, frames, segs, target, chain_con
                 lines.append(f"- 第 {s['index']} 段：{brief or '未填写'}")
             lines.append("")
         ts = next((s for s in segs if s["index"] == focus_target), None)
+        if seamless_merge and ts is not None and len(segs) > 1:
+            prev_s = next((x for x in segs if x["index"] == ts["index"] - 1), None)
+            next_s = next((x for x in segs if x["index"] == ts["index"] + 1), None)
+            if prev_s is not None:
+                lines.append("上一段（本段必须精确承接其最后一帧状态）：")
+                lines.append("- 上一段要求：" + (prev_s["instruction"] or "未填写"))
+                if prev_s["existing"]:
+                    lines.append("- 上一段现有提示词结尾（仅供把握衔接状态，不要照抄）：")
+                    lines.append(prev_s["existing"][-1200:])
+                lines.append("")
+            if next_s is not None:
+                lines.append("下一段（本段结尾须自然交棒，停在动作进行中）：")
+                lines.append("- 下一段要求：" + (next_s["instruction"] or "未填写"))
+                lines.append("")
+            if prev_generated:
+                lines.append("上一段已生成提示词结尾（本段必须精确承接其最后一帧状态，不要照抄）：")
+                lines.append(prev_generated[-1200:])
+                lines.append("")
         lines.append(f"当前需要生成的目标分段配置（请严格使用本段的参考图、音色与要求）：")
         if ts is not None:
-            _append_segment_detail(lines, ts, mode, frames, dialogue_scripts)
+            _append_segment_detail(
+                lines, ts, mode, frames, dialogue_scripts,
+                seamless_merge=seamless_merge, total_segs=len(segs),
+            )
     else:
         lines.append("分段配置（每段的参考图与音色按该段实际生效的图片计算，请严格使用）：")
         for s in segs:
-            _append_segment_detail(lines, s, mode, frames, dialogue_scripts)
+            _append_segment_detail(
+                lines, s, mode, frames, dialogue_scripts,
+                seamless_merge=seamless_merge, total_segs=len(segs),
+            )
     if target == "all":
         if optimize:
             if len(segs) > 1:
@@ -671,13 +765,16 @@ def build_user_message(global_instruction, mode, frames, segs, target, chain_con
             else:
                 lines.append("任务：请优化以上现有提示词，保留原意与设定，只按 H3 规范修复结构与表达。")
         elif len(segs) > 1:
-            lines.append(f"任务：请根据以上最终配置生成全部 {len(segs)} 段提示词，严格使用 --- 第1段 --- 至 --- 第{len(segs)}段 --- 标记，每段完整包含规定字段。")
+            extra = "；分段视频合并已开启：全片须按一条连续长镜头规划，段间零重叠、零重复，合并后像一次连续生成" if seamless_merge else ""
+            lines.append(f"任务：请根据以上最终配置生成全部 {len(segs)} 段提示词，严格使用 --- 第1段 --- 至 --- 第{len(segs)}段 --- 标记，每段完整包含规定字段{extra}。")
         else:
             lines.append("任务：请根据以上最终配置生成提示词。")
     elif optimize:
         lines.append(f"任务：请只输出【第 {target} 段】优化后的提示词，不要输出段标记，也不要输出其他段；必须保留该段现有提示词的核心内容与设定，重点修复 H3 规范、结构与表达，不要无故重写。")
     else:
         lines.append(f"任务：请只输出【第 {target} 段】的提示词，不要输出段标记，也不要输出其他段。")
+        if seamless_merge and len(segs) > 1:
+            lines.append("分段视频合并已开启：本段必须与前后段无缝衔接（正文以 [Shot 1] 开头并复述上一段最后一帧状态、结尾停在动作进行中交棒下一段），禁止重复其他段动作或台词。")
         ts = next((s for s in segs if s["index"] == target), None)
         if ts and ts["existing"]:
             lines.append("该段提供了现有提示词：请在此基础上按要求修改（保留有效的字段结构、参考图/音色/台词等细节，只改动需要调整的部分；若本段要求为空，则按整体要求优化，不要无故重写）。")
@@ -815,7 +912,8 @@ def _resolve_request_context(data):
     frames = max(5, min(MAX_FRAMES, frames))
     segs = _parse_segments(data)
     global_instruction = as_text(data.get("global_instruction") or data.get("instruction")).strip()[:MAX_INSTRUCTION_CHARS]
-    chain_continue = bool(data.get("chain_continue"))
+    seamless_merge = bool(data.get("merge_segments") or data.get("seamless_merge"))
+    chain_continue = bool(data.get("chain_continue")) or seamless_merge
     raw_target = data.get("target", "all")
     if raw_target in (None, "", "all"):
         target = "all"
@@ -828,7 +926,7 @@ def _resolve_request_context(data):
             raise ValueError("目标分段不正确")
         if target not in [s["index"] for s in segs]:
             raise ValueError("目标分段不存在")
-    return cfg, mode, frames, segs, global_instruction, chain_continue, target
+    return cfg, mode, frames, segs, global_instruction, chain_continue, target, seamless_merge
 
 
 def _extract_content_piece(val):
@@ -1234,7 +1332,7 @@ def _dialogue_stats(text, segs, target):
     return {"lines": total_lines, "units": total_units, "raw_lines": sum(x[2] for x in per), "per": per}
 
 
-def _build_dialogue_repair_message(original_user, draft_text, mode, frames, segs, target, stats=None, dialogue_scripts=None):
+def _build_dialogue_repair_message(original_user, draft_text, mode, frames, segs, target, stats=None, dialogue_scripts=None, seamless_merge=False):
     eff_sec = effective_seconds(frames)
     budget = dialogue_budget_rule(eff_sec)
     min_lines, max_lines, min_chars, max_chars, _tail = dialogue_targets(eff_sec)
@@ -1243,6 +1341,13 @@ def _build_dialogue_repair_message(original_user, draft_text, mode, frames, segs
     voice_notes = []
     script_notes = []
     anatomy_notes = []
+    seamless_notes = []
+    if seamless_merge and len(segs) > 1:
+        seamless_notes.append(
+            "分段视频合并已开启：全部段落必须像一条连续长镜头拆分，跨段禁止重复或近似重复台词/动作；"
+            "第 2 段起开头必须承接上一段最后一帧的姿势、位置、机位、光线、环境声与动作阶段，"
+            "每段结尾停在动作进行中交棒下一段，不得出现 fade out / the end / final shot 等收尾。"
+        )
     for s in segs:
         if target not in ("all", s["index"]):
             continue
@@ -1292,6 +1397,7 @@ def _build_dialogue_repair_message(original_user, draft_text, mode, frames, segs
     lines += anatomy_notes
     lines += script_notes
     lines += voice_notes
+    lines += seamless_notes
     lines += [
         "不要输出解释或 markdown 代码块。",
         "",
@@ -1459,6 +1565,36 @@ def _replace_prompt_section(text, headings, new_content_fn):
     return prefix + sep + heading + "\n" + new_body + ("\n\n" + rest.lstrip("\n") if rest.strip() else "\n")
 
 
+SHOT1_ANY_RE = re.compile(r"\[Shot\s+1\]", re.I)
+
+
+def _ensure_shot1_marker(text, segs, target):
+    """确保每段正文包含 [Shot 1] 起始镜头标记（缺失时自动补在描述字段开头）。"""
+    if not text:
+        return text
+
+    def fix_chunk(chunk):
+        if not chunk or SHOT1_ANY_RE.search(chunk):
+            return chunk
+        return _replace_prompt_section(
+            chunk,
+            ("detailed_description:", "integrated_multimodal_description:"),
+            lambda body: ("[Shot 1] " + body).strip() if body else "[Shot 1]",
+        )
+
+    if target != "all" or len(segs) <= 1:
+        return fix_chunk(text)
+    marks = list(SEG_MARKER_RE.finditer(text))
+    if not marks:
+        return fix_chunk(text)
+    parts = [text[:marks[0].start()]]
+    for i, m in enumerate(marks):
+        end = marks[i + 1].start() if i + 1 < len(marks) else len(text)
+        parts.append(text[m.start():m.end()])
+        parts.append(fix_chunk(text[m.end():end]))
+    return "".join(parts)
+
+
 def _postprocess_two_person_prompt(text, segs, target):
     """对双人提示词做确定性后处理：替换易融合表述，并在 detailed_description 末尾补充朝向/分离锚点。"""
     if not text:
@@ -1541,11 +1677,12 @@ def postprocess_render_prompt(prompt_text, photos):
         return prompt_text
 
 
-def _maybe_repair_dialogue(cfg, system, user, text, truncated, mode, frames, segs, target, optimize=False, dialogue_scripts=None):
+def _maybe_repair_dialogue(cfg, system, user, text, truncated, mode, frames, segs, target, optimize=False, dialogue_scripts=None, seamless_merge=False):
     """若台词数量/重复/长度或语气描述不符合时长预算，自动追加最多两次针对性修复请求。"""
+    text = _ensure_shot1_marker(text, segs, target)
     text = _normalize_dialogue_speaker_tags(text, segs, target)
     text = _postprocess_two_person_prompt(text, segs, target)
-    warnings = validate_h3_output(text, mode, frames, segs, target, truncated=truncated)
+    warnings = validate_h3_output(text, mode, frames, segs, target, truncated=truncated, seamless_merge=seamless_merge)
     bad = _dialogue_warnings(warnings)
     if not bad:
         return text, truncated, warnings
@@ -1558,6 +1695,7 @@ def _maybe_repair_dialogue(cfg, system, user, text, truncated, mode, frames, seg
         repair_user = _build_dialogue_repair_message(
             user, best_text, mode, frames, segs, target,
             stats=_dialogue_stats(best_text, segs, target), dialogue_scripts=dialogue_scripts,
+            seamless_merge=seamless_merge,
         )
         try:
             rtext, rtrunc = _chat_completion(cfg, system, repair_user, AI_SINGLE_MAX_TOKENS)
@@ -1571,7 +1709,7 @@ def _maybe_repair_dialogue(cfg, system, user, text, truncated, mode, frames, seg
             rtext = normalize_ai_output(rtext, len(segs))
         if not rtext.strip():
             continue
-        rwarnings = validate_h3_output(rtext, mode, frames, segs, target, truncated=rtrunc or best_truncated)
+        rwarnings = validate_h3_output(rtext, mode, frames, segs, target, truncated=rtrunc or best_truncated, seamless_merge=seamless_merge)
         rbad = _dialogue_warnings(rwarnings)
         if len(rbad) <= len(best_bad):
             best_text, best_truncated, best_warnings, best_bad = rtext, (rtrunc or best_truncated), rwarnings, rbad
@@ -1583,13 +1721,17 @@ def _maybe_repair_dialogue(cfg, system, user, text, truncated, mode, frames, seg
 
 
 def _generate_prompt_for_segment(cfg, mode, frames, segs, global_instruction, chain_continue,
-                                 style_preset, ref_text, target, optimize=False, dialogue_scripts=None):
+                                 style_preset, ref_text, target, optimize=False, dialogue_scripts=None, seamless_merge=False, prev_generated=""):
     """逐段生成：只请求目标分段的完整提示词，避免大批量单次输出过长触发网关超时。"""
     t0 = time.time()
-    system = build_system_prompt(mode, frames, len(segs), target, chain_continue, style_preset=style_preset, optimize=optimize)
+    system = build_system_prompt(
+        mode, frames, len(segs), target, chain_continue,
+        style_preset=style_preset, optimize=optimize, seamless_merge=seamless_merge,
+    )
     user = build_user_message(
         global_instruction, mode, frames, segs, target, chain_continue,
         ref_context=ref_text, focus_target=target, optimize=optimize, dialogue_scripts=dialogue_scripts,
+        seamless_merge=seamless_merge, prev_generated=prev_generated,
     )
     log.info("AI 逐段%s开始: 第 %d/%d 段 system_chars=%d user_chars=%d",
              "优化" if optimize else "生成", target, len(segs), len(system), len(user))
@@ -1598,7 +1740,7 @@ def _generate_prompt_for_segment(cfg, mode, frames, segs, global_instruction, ch
     text = _strip_leading_segment_marker(text)
     text, truncated, _w = _maybe_repair_dialogue(
         cfg, system, user, text, truncated, mode, frames, segs, target, optimize=optimize,
-        dialogue_scripts=dialogue_scripts,
+        dialogue_scripts=dialogue_scripts, seamless_merge=seamless_merge,
     )
     log.info("AI 逐段%s完成: 第 %d/%d 段 耗时=%.2fs chars=%d truncated=%s",
              "优化" if optimize else "生成", target, len(segs), time.time() - t0, len(text), truncated)
@@ -1609,7 +1751,7 @@ def generate_ai_prompt(data):
     t0 = time.time()
     optimize = bool(data.get("optimize"))
     try:
-        cfg, mode, frames, segs, global_instruction, chain_continue, target = _resolve_request_context(data)
+        cfg, mode, frames, segs, global_instruction, chain_continue, target, seamless_merge = _resolve_request_context(data)
         if target == "global":
             raise ValueError("目标分段不正确")
         if optimize:
@@ -1629,8 +1771,8 @@ def generate_ai_prompt(data):
     style_preset = normalize_style_preset(data.get("style_preset"))
     use_ref_lib = bool(data.get("use_ref_lib", True))
     log.info(
-        "AI %s提示词开始: model=%s mode=%s frames=%d segs=%d target=%s chain_continue=%s style=%s ref_lib=%s global_chars=%d seg_instr_chars=%s",
-        "优化" if optimize else "生成", cfg["model"], mode, frames, len(segs), target, chain_continue, style_preset, use_ref_lib,
+        "AI %s提示词开始: model=%s mode=%s frames=%d segs=%d target=%s chain_continue=%s seamless_merge=%s style=%s ref_lib=%s global_chars=%d seg_instr_chars=%s",
+        "优化" if optimize else "生成", cfg["model"], mode, frames, len(segs), target, chain_continue, seamless_merge, style_preset, use_ref_lib,
         len(global_instruction), [len(s["instruction"]) for s in segs],
     )
     try:
@@ -1645,33 +1787,52 @@ def generate_ai_prompt(data):
                 use_few_shot=True,
             )
         warnings = None
-        dialogue_scripts = _prepare_dialogue_scripts(cfg, frames, segs, global_instruction, target)
+        dialogue_scripts = _prepare_dialogue_scripts(cfg, frames, segs, global_instruction, target, seamless_merge=seamless_merge)
         if target == "all" and len(segs) > AI_PARALLEL_THRESHOLD:
-            log.info("AI 段数较多（%d 段 > %d），改为逐段并发%s（并发 %d），避免单次长响应被上游断开",
-                     len(segs), AI_PARALLEL_THRESHOLD, "优化" if optimize else "生成", AI_PARALLEL_WORKERS)
             results = {}
             errors = []
             truncated = False
-            with ThreadPoolExecutor(max_workers=AI_PARALLEL_WORKERS, thread_name_prefix="ai-seg") as pool:
-                future_map = {
-                    pool.submit(
-                        _generate_prompt_for_segment,
-                        cfg, mode, frames, segs, global_instruction, chain_continue,
-                        style_preset, ref_info["text"], s["index"], optimize, dialogue_scripts,
-                    ): s["index"]
-                    for s in segs
-                }
-                for fut in as_completed(future_map):
-                    idx = future_map[fut]
+            if seamless_merge:
+                log.info("分段视频合并开启：%d 段按顺序逐段%s并传递上一段结尾状态，保证段间无缝衔接",
+                         len(segs), "优化" if optimize else "生成")
+                prev_generated = ""
+                for s in segs:
                     try:
-                        k, body, seg_trunc = fut.result()
+                        k, body, seg_trunc = _generate_prompt_for_segment(
+                            cfg, mode, frames, segs, global_instruction, chain_continue,
+                            style_preset, ref_info["text"], s["index"], optimize, dialogue_scripts, True, prev_generated,
+                        )
                         results[k] = body
+                        prev_generated = body
                         if seg_trunc:
                             truncated = True
                             log.warning("AI 第 %d 段输出达到长度上限，可能已被截断", k)
                     except Exception as e:
-                        errors.append((idx, e))
-                        log.error("AI 第 %d 段生成失败: %s", idx, e, exc_info=True)
+                        errors.append((s["index"], e))
+                        log.error("AI 第 %d 段生成失败: %s", s["index"], e, exc_info=True)
+            else:
+                log.info("AI 段数较多（%d 段 > %d），改为逐段并发%s（并发 %d），避免单次长响应被上游断开",
+                         len(segs), AI_PARALLEL_THRESHOLD, "优化" if optimize else "生成", AI_PARALLEL_WORKERS)
+                with ThreadPoolExecutor(max_workers=AI_PARALLEL_WORKERS, thread_name_prefix="ai-seg") as pool:
+                    future_map = {
+                        pool.submit(
+                            _generate_prompt_for_segment,
+                            cfg, mode, frames, segs, global_instruction, chain_continue,
+                            style_preset, ref_info["text"], s["index"], optimize, dialogue_scripts, seamless_merge,
+                        ): s["index"]
+                        for s in segs
+                    }
+                    for fut in as_completed(future_map):
+                        idx = future_map[fut]
+                        try:
+                            k, body, seg_trunc = fut.result()
+                            results[k] = body
+                            if seg_trunc:
+                                truncated = True
+                                log.warning("AI 第 %d 段输出达到长度上限，可能已被截断", k)
+                        except Exception as e:
+                            errors.append((idx, e))
+                            log.error("AI 第 %d 段生成失败: %s", idx, e, exc_info=True)
             if errors:
                 detail = "；".join(f"第 {i} 段（{e}）" for i, e in sorted(errors, key=lambda x: x[0]))
                 raise RuntimeError(f"AI 逐段生成部分失败：{detail}")
@@ -1683,12 +1844,15 @@ def generate_ai_prompt(data):
                 parts.append(f"--- 第{k}段 ---\n{results[k]}")
             text = "\n\n".join(parts)
         else:
-            system = build_system_prompt(mode, frames, len(segs), target, chain_continue, style_preset=style_preset, optimize=optimize)
+            system = build_system_prompt(
+                mode, frames, len(segs), target, chain_continue,
+                style_preset=style_preset, optimize=optimize, seamless_merge=seamless_merge,
+            )
             focus = target if target != "all" else None
             user = build_user_message(
                 global_instruction, mode, frames, segs, target, chain_continue,
                 ref_context=ref_info["text"], focus_target=focus, optimize=optimize,
-                dialogue_scripts=dialogue_scripts,
+                dialogue_scripts=dialogue_scripts, seamless_merge=seamless_merge,
             )
             max_toks = (
                 min(AI_MAX_TOKENS_CAP, max(AI_SINGLE_MAX_TOKENS, len(segs) * 3200))
@@ -1705,10 +1869,10 @@ def generate_ai_prompt(data):
                 text = _strip_leading_segment_marker(text)
             text, truncated, warnings = _maybe_repair_dialogue(
                 cfg, system, user, text, truncated, mode, frames, segs, target, optimize=optimize,
-                dialogue_scripts=dialogue_scripts,
+                dialogue_scripts=dialogue_scripts, seamless_merge=seamless_merge,
             )
         text = _postprocess_two_person_prompt(text, segs, target)
-        warnings = validate_h3_output(text, mode, frames, segs, target, truncated=truncated)
+        warnings = validate_h3_output(text, mode, frames, segs, target, truncated=truncated, seamless_merge=seamless_merge)
     except Exception as e:
         log.error("AI 生成提示词失败: 耗时=%.2fs model=%s mode=%s segs=%d target=%s error=%s",
                   time.time() - t0, cfg["model"], mode, len(segs), target, e, exc_info=True)
@@ -1728,12 +1892,13 @@ def generate_ai_prompt(data):
         "truncated": truncated,
         "warnings": warnings,
         "optimize": optimize,
+        "seamless_merge": seamless_merge,
         "ref_used": {"sources": ref_info["sources"], "chars": ref_info["chars"]},
         "voice_refs": _collect_voice_refs(mode, segs, target),
     }
 
 
-def build_describe_system_prompt(mode, frames, seg_count, target, chain_continue):
+def build_describe_system_prompt(mode, frames, seg_count, target, chain_continue, seamless_merge=False):
     if target == "global":
         return f"""你是短视频分镜策划与 AI 视频提示词策划助手。请根据用户的分段配置、各段描述或现有提示词，概括生成一段「整体描述 / 全局要求」，供用户确认后再用于生成完整视频提示词。
 
@@ -1745,11 +1910,15 @@ def build_describe_system_prompt(mode, frames, seg_count, target, chain_continue
 5. 尊重参考图与音色设定（只体现人物关系与声音氛围，不要写 <Audio> 或技术标签）。
 6. 只输出整体描述正文，不要写“整体描述：”等前缀，不要写 subject_definitions 等 H3 字段，不要解释，不要 markdown 代码块。"""
     single = target != "all"
-    cont_note = (
-        "第 2 段起需自然承接上一段末尾的画面、动作与情绪"
-        if chain_continue
-        else "各段独立成片，但人物、服装、场景风格与氛围保持一致"
-    )
+    if seamless_merge and seg_count > 1:
+        cont_note = (
+            "分段视频合并已开启：全片必须按一条连续长镜头拆分，第 2 段起精确承接上一段最后一帧的姿态、位置、机位、光线、环境声与动作阶段，"
+            "段间零重叠、零重复，每段结尾停在动作进行中交棒下一段，不得重新开场或重复动作/台词，合并后须像一次连续生成"
+        )
+    elif chain_continue:
+        cont_note = "第 2 段起需自然承接上一段末尾的画面、动作与情绪"
+    else:
+        cont_note = "各段独立成片，但人物、服装、场景风格与氛围保持一致"
     if single:
         out_rule = f"只输出【第 {target} 段】的分段描述正文，不要写段标记，不要输出其他段。"
     elif seg_count > 1:
@@ -1770,7 +1939,7 @@ def build_describe_system_prompt(mode, frames, seg_count, target, chain_continue
 9. {out_rule}"""
 
 
-def build_describe_user_message(global_instruction, mode, frames, segs, target, chain_continue):
+def build_describe_user_message(global_instruction, mode, frames, segs, target, chain_continue, seamless_merge=False):
     lines = []
     if target == "global":
         if global_instruction:
@@ -1781,11 +1950,18 @@ def build_describe_user_message(global_instruction, mode, frames, segs, target, 
         lines += ["用户整体描述 / 全局要求：", global_instruction, ""]
     else:
         lines += ["用户整体描述：未填写（请根据各分段配置与现有提示词补全）", ""]
+    if seamless_merge and len(segs) > 1:
+        cont_line = (
+            f"续写方式：分段视频合并（无缝衔接）—— 全片按一条连续长镜头拆分为 {len(segs)} 段，"
+            "段间零重叠、零重复、无跳变；第 2 段起必须精确承接上一段最后一帧的状态，合并后须像一次连续生成"
+        )
+    else:
+        cont_line = "续写方式：" + ("段间续写（第 2 段起接续上一段末尾画面）" if chain_continue and len(segs) > 1 else "每段独立生成")
     lines += [
         f"生成模式：{MODE_NAMES.get(mode, mode)}",
         f"总段数：{len(segs)}",
         f"每段时长：{frames} 帧（约 {frames / 24.0:.1f} 秒）",
-        "续写方式：" + ("段间续写（第 2 段起接续上一段末尾画面）" if chain_continue and len(segs) > 1 else "每段独立生成"),
+        cont_line,
         "",
         "分段配置：",
     ]
@@ -1810,7 +1986,10 @@ def build_describe_user_message(global_instruction, mode, frames, segs, target, 
             lines.append("- 本段首帧图：" + ("已选择" if s["photos"] else "未选择"))
         else:
             lines.append("- 参考图：文生视频无需参考图")
-        lines.append("- 衔接：" + ("全片第 1 段" if i == 1 else ("接续上一段末尾画面" if s.get("continue_from_prev") else "独立片段")))
+        if seamless_merge and len(segs) > 1:
+            lines.append("- 衔接：" + ("全片第 1 段（结尾停在动作进行中，便于下一段无缝接续）" if i == 1 else "无缝接续上一段最后一帧（相同姿势/位置/机位/光线/环境声/动作阶段，禁止重新开场或重复动作/台词）"))
+        else:
+            lines.append("- 衔接：" + ("全片第 1 段" if i == 1 else ("接续上一段末尾画面" if s.get("continue_from_prev") else "独立片段")))
         lines.append("- 本段已有描述：" + (s["instruction"] or "未填写"))
         if s["existing"]:
             lines.append("- 本段现有提示词（可参考其内容概括/补全描述，不要照抄整段结构）：")
@@ -1883,7 +2062,7 @@ def _parse_descriptions(text, segs, target):
 def generate_ai_descriptions(data):
     t0 = time.time()
     try:
-        cfg, mode, frames, segs, global_instruction, chain_continue, target = _resolve_request_context(data)
+        cfg, mode, frames, segs, global_instruction, chain_continue, target, seamless_merge = _resolve_request_context(data)
         if not global_instruction and not any(s["instruction"] or s["existing"] for s in segs):
             if target == "global":
                 raise ValueError("请先填写任一分段描述或现有提示词，再生成整体描述")
@@ -1892,8 +2071,8 @@ def generate_ai_descriptions(data):
         log.warning("AI 生成描述请求被拒绝（参数/配置）: %s", e)
         raise
     use_ref_lib = bool(data.get("use_ref_lib", True))
-    log.info("AI 生成描述开始: model=%s mode=%s frames=%d segs=%d target=%s chain_continue=%s ref_lib=%s global_chars=%d",
-             cfg["model"], mode, frames, len(segs), target, chain_continue, use_ref_lib, len(global_instruction))
+    log.info("AI 生成描述开始: model=%s mode=%s frames=%d segs=%d target=%s chain_continue=%s seamless_merge=%s ref_lib=%s global_chars=%d",
+             cfg["model"], mode, frames, len(segs), target, chain_continue, seamless_merge, use_ref_lib, len(global_instruction))
     try:
         ref_info = {"text": "", "sources": [], "chars": 0}
         if use_ref_lib and cfg.get("ref_dirs"):
@@ -1905,8 +2084,8 @@ def generate_ai_descriptions(data):
                 use_docs=True,
                 use_few_shot=False,
             )
-        system = build_describe_system_prompt(mode, frames, len(segs), target, chain_continue)
-        user = build_describe_user_message(global_instruction, mode, frames, segs, target, chain_continue)
+        system = build_describe_system_prompt(mode, frames, len(segs), target, chain_continue, seamless_merge=seamless_merge)
+        user = build_describe_user_message(global_instruction, mode, frames, segs, target, chain_continue, seamless_merge=seamless_merge)
         if ref_info["text"]:
             user += "\n\n---\n" + ref_info["text"]
         desc_max_toks = AI_SINGLE_MAX_TOKENS if (target == "all" and len(segs) > 4) else AI_DESC_SINGLE_MAX_TOKENS

@@ -41,6 +41,13 @@
             </label>
             <span class="ai-sum-val" id="aiPoseLibHint">检测中…</span>
           </div>
+          <div class="ai-sum-item ai-sum-ref-wrap">
+            <label class="ai-sum-check" title="开启后：多段提示词按一条连续长镜头规划（第 2 段起精确承接上一段最后一帧的姿势、位置、机位、光线与环境声，跨段禁止重复动作/台词）；应用到提示词时自动开启「取前段视频（段间衔接）」与「自动拼接成片」，渲染时通过 tela 故事板一次性连续生成后精确切分各段，段间零差异、零重叠，合并后像一次连续生成">
+              <input type="checkbox" id="aiMergeSegments" checked>
+              <span>分段视频合并（无缝衔接）</span>
+            </label>
+            <span class="ai-sum-val" id="aiMergeHint">开启：段间续写 + 自动拼接（零重叠）</span>
+          </div>
         </div>
 
         <section class="ai-section">

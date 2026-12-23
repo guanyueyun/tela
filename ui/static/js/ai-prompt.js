@@ -47,6 +47,52 @@ function saveAiUseRefPref(val){
   try { localStorage.setItem(AI_REF_LIB_PREF_KEY, val ? "1" : "0"); } catch(e) {}
 }
 
+const AI_MERGE_PREF_KEY = "tela_ai_merge_segments";
+
+function loadAiMergePref(){
+  try {
+    const v = localStorage.getItem(AI_MERGE_PREF_KEY);
+    if (v === "0") return false;
+    if (v === "1") return true;
+  } catch(e) {}
+  return true;
+}
+
+function saveAiMergePref(val){
+  try { localStorage.setItem(AI_MERGE_PREF_KEY, val ? "1" : "0"); } catch(e) {}
+}
+
+function aiSeamlessMergeOn(){
+  const cb = $("#aiMergeSegments");
+  return cb ? !!cb.checked : loadAiMergePref();
+}
+
+function updateAiMergeHint(){
+  const hint = $("#aiMergeHint");
+  if (!hint) return;
+  const on = aiSeamlessMergeOn();
+  hint.textContent = on ? "开启：段间续写 + 自动拼接（零重叠）" : "关闭：多段独立生成";
+  hint.classList.toggle("ok", on);
+}
+
+// 分段视频合并开启时，把主界面的渲染参数同步为「段间衔接 + 自动拼接成片」
+function applyAiSeamlessRenderSettings(segCount){
+  if (!aiSeamlessMergeOn() || !segCount || segCount <= 1) return false;
+  state.chainContinue = true;
+  state.merge = true;
+  // 多段无缝合并与「续写源」互斥，自动清空续写源避免提交时被拦截
+  if (state.extendSource) {
+    state.extendSource = "";
+    const sel = $("#extendSource");
+    if (sel) sel.value = "";
+    if (typeof updateExtSrcHint === "function") updateExtSrcHint();
+  }
+  document.querySelectorAll("#continueChips .chip").forEach(x => x.classList.toggle("on", x.dataset.continue === "1"));
+  document.querySelectorAll("#mergeChips .chip").forEach(x => x.classList.toggle("on", x.dataset.merge === "1"));
+  if (typeof updateChainUI === "function") updateChainUI();
+  return true;
+}
+
 function renderAiModelSwitch(st){
   const sel = $("#aiModelSwitch");
   if (!sel) return;
@@ -186,6 +232,7 @@ async function refreshAiHints(opts){
   if (matchBtn && !_aiGenerating && !_aiDescribing && !_aiMatchingPoses) {
     matchBtn.disabled = !poseUsable;
   }
+  updateAiMergeHint();
   if (notifyMissing && missing.length) {
     uiToast(`检测到 ${missing.length} 个本地参考库目录不存在，可在「模型配置」中重新设置（不影响正常生成）`, "warn");
   }
@@ -318,13 +365,17 @@ function renderAiSegCards(){
   let n = parseInt(rawVal, 10);
   if (!Number.isFinite(n)) n = 1;
   n = Math.max(1, Math.min(20, n));
-  const cont = !!state.chainContinue;
+  const seamless = aiSeamlessMergeOn();
+  const cont = !!state.chainContinue || seamless;
   let html = "";
+  if (n > 1 && seamless) {
+    html += `<div class="ai-merge-banner">分段视频合并已开启：将按一条连续长镜头规划全部 ${n} 段（第 2 段起精确承接上一段最后一帧，跨段不重复动作与台词）；应用结果时自动开启「取前段视频（段间衔接）」+「自动拼接成片」，渲染时一次性连续生成并精确切分为各段，段间零差异、零重叠，合并后像一次连续生成。</div>`;
+  }
   for (let i = 1; i <= n; i++) {
     // 只有用户在当前弹框里手动改过的「现有提示词」才沿用缓存，否则始终从提示词编辑器读取最新值
     const existing = (i in oldExisting && oldExistingDirty[i]) ? oldExisting[i] : aiExistingPromptOf(i);
     const exLen = (existing || "").trim().length;
-    const contTag = i === 1 ? "" : (cont ? `<span class="ai-seg-tag">接续上一段</span>` : `<span class="ai-seg-tag">独立生成</span>`);
+    const contTag = i === 1 ? "" : (cont ? `<span class="ai-seg-tag">${seamless ? "无缝接续上一段" : "接续上一段"}</span>` : `<span class="ai-seg-tag">独立生成</span>`);
     const ph = i === 1
       ? "描述第 1 段的画面：人物、动作、台词、镜头、光线、氛围…"
       : (cont ? `描述第 ${i} 段如何承接上一段（动作、镜头、台词）…` : `描述第 ${i} 段的内容（留空则默认自然承接上一段）…`);
@@ -343,7 +394,7 @@ function renderAiSegCards(){
       </details>
       <div class="ai-seg-acts">
         <button type="button" class="ai-ghost-btn" data-ai-desc-seg="${i}" title="根据整体描述与当前配置，让 AI 生成本段描述">✦ AI 生成描述</button>
-        ${state.mode !== "t2v" ? `<button type="button" class="ai-ghost-btn" data-ai-pose-seg="${i}" title="从本地姿态库为第 ${i} 段自动挑选并配置姿势参考图">✦ 匹配姿势</button>` : ""}
+        ${state.mode !== "t2v" ? `<button type="button" class="ai-ghost-btn" data-ai-pose-seg="${i}" title="${seamless ? "分段视频合并开启：从本地姿态库为全部分段匹配同一个姿势参考图，保持身体位置与机位连续" : `从本地姿态库为第 ${i} 段自动挑选并配置姿势参考图`}">✦ 匹配姿势</button>` : ""}
         <button type="button" class="ai-ghost-btn" data-ai-opt-seg="${i}" title="保留本段现有提示词的核心内容与设定，按 H3 规范优化表达、结构与台词（结果需点击应用）" ${exLen ? "" : 'style="display:none"'}>✦ AI 优化本段提示词</button>
         <span class="ai-seg-result" data-ai-seg-result="${i}"></span>
         <span class="ai-seg-status" data-ai-seg-status="${i}"></span>
@@ -602,6 +653,9 @@ function openAiPromptModal(){
   _aiCacheMode = state.mode;
   const seg = $("#aiSegCount");
   if (seg) seg.value = currentChainSegs();
+  const mergeCb = $("#aiMergeSegments");
+  if (mergeCb) mergeCb.checked = loadAiMergePref();
+  updateAiMergeHint();
   const status = $("#aiStatus");
   if (status) status.textContent = "";
   showAiResultView(false);
@@ -678,6 +732,9 @@ async function resetAiPromptModal(){
     poseCb.checked = true;
     if (typeof saveAiAutoPosePref === "function") saveAiAutoPosePref(true);
   }
+  const mergeCb = $("#aiMergeSegments");
+  if (mergeCb) { mergeCb.checked = true; saveAiMergePref(true); }
+  updateAiMergeHint();
   refreshAiHints();
   updateAiResultIndicators();
   const st = $("#aiStatus");
@@ -699,7 +756,7 @@ function readAiSegments(){
       instruction: d ? d.value.trim() : "",
       existing: e ? e.value.trim() : "",
       photos: aiSegPhotos(i),
-      continue_from_prev: i > 1 && !!state.chainContinue,
+      continue_from_prev: i > 1 && (!!state.chainContinue || aiSeamlessMergeOn()),
     });
   }
   return segs;
@@ -708,12 +765,14 @@ function readAiSegments(){
 function collectAiPayload(target){
   const presetEl = $("#aiStylePreset");
   const refCb = $("#aiUseRefLib");
+  const seamless = aiSeamlessMergeOn();
   return {
     global_instruction: $("#aiInstruction").value.trim(),
     mode: state.mode,
     frames: currentFrames(),
-    chain_continue: !!state.chainContinue,
-    merge: !!state.merge,
+    chain_continue: !!state.chainContinue || seamless,
+    merge: !!state.merge || seamless,
+    merge_segments: seamless,
     style_preset: presetEl ? presetEl.value : "standard",
     use_ref_lib: refCb ? (refCb.checked && !refCb.disabled) : false,
     target: target === undefined ? "all" : target,
@@ -1072,7 +1131,7 @@ async function runAiGenerate(target, opts){
       payload = collectAiPayload(target);
     }
   }
-  if (target === "all" && payload.segments.length > AI_BATCH_THRESHOLD) {
+  if (target === "all" && payload.segments.length > AI_BATCH_THRESHOLD && !aiSeamlessMergeOn()) {
     _aiFailedSegs = [];
     updateAiRetryFailedBtn();
     return runAiGenerateBatch(payload, payload.segments.map(s => s.index), { optimize });
@@ -1253,12 +1312,18 @@ function applyAiPromptResult(){
     }
     const allRes = _aiResultCache["all"];
     if (allRes) { allRes.text = text; allRes.applied = true; }
+    const seamlessApplied = applyAiSeamlessRenderSettings(segs.length);
     renderChainPrompts();
     refreshAiSegExistingFromEditor(true);
     updateAiResultIndicators();
     closeAiPromptModal();
     const vc = (Array.isArray((_aiResultCache["all"] || {}).voice_refs) ? _aiResultCache["all"].voice_refs.length : 0);
-    uiToast(`已应用到提示词（${segs.length} 段）` + (vc ? "，参考音色将在渲染时自动注入" : ""), "ok");
+    uiToast(
+      `已应用到提示词（${segs.length} 段）`
+      + (seamlessApplied ? "，已自动开启段间衔接 + 自动拼接成片（无缝合并）" : "")
+      + (vc ? "，参考音色将在渲染时自动注入" : ""),
+      "ok"
+    );
     return;
   }
   const k = parseInt(target, 10);
@@ -1276,6 +1341,7 @@ function applyAiPromptResult(){
   }
   const key = String(k);
   if (_aiResultCache[key]) { _aiResultCache[key].text = text; _aiResultCache[key].applied = true; }
+  const seamlessApplied = applyAiSeamlessRenderSettings(Math.max(currentChainSegs(), k));
   refreshAiSegExistingFromEditor(true);
   updateAiResultIndicators();
   const cs = document.querySelector(`[data-ai-seg-status="${k}"]`);
@@ -1283,7 +1349,12 @@ function applyAiPromptResult(){
   // 单段应用后不关闭弹框，回到配置视图继续编辑其他段
   showAiResultView(false);
   const vcSeg = (Array.isArray((_aiResultCache[key] || {}).voice_refs) ? _aiResultCache[key].voice_refs.length : 0);
-  uiToast(`已应用到第 ${k} 段提示词，可继续编辑其他段` + (vcSeg ? "（参考音色渲染时自动注入）" : ""), "ok");
+  uiToast(
+    `已应用到第 ${k} 段提示词，可继续编辑其他段`
+    + (seamlessApplied ? "（已自动开启段间衔接 + 自动拼接成片）" : "")
+    + (vcSeg ? "（参考音色渲染时自动注入）" : ""),
+    "ok"
+  );
 }
 
 async function applyAllAiResultsDirect(){
@@ -1351,6 +1422,7 @@ async function applyAllAiResultsDirect(){
       if (r) r.applied = true;
     });
   }
+  const seamlessApplied = applyAiSeamlessRenderSettings(segTexts.length);
   renderChainPrompts();
   refreshAiSegExistingFromEditor(true);
   updateAiResultIndicators();
@@ -1359,7 +1431,13 @@ async function applyAllAiResultsDirect(){
     const r = _aiResultCache[String(x.index)];
     return n + (r && Array.isArray(r.voice_refs) ? r.voice_refs.length : 0);
   }, 0);
-  uiToast(`已应用 ${segTexts.length} 段提示词` + (allOpt ? "（优化结果）" : "") + (vc ? "，参考音色将在渲染时自动注入" : ""), "ok");
+  uiToast(
+    `已应用 ${segTexts.length} 段提示词`
+    + (allOpt ? "（优化结果）" : "")
+    + (seamlessApplied ? "，已自动开启段间衔接 + 自动拼接成片（无缝合并）" : "")
+    + (vc ? "，参考音色将在渲染时自动注入" : ""),
+    "ok"
+  );
 }
 
 async function copyAiPromptResult(){
@@ -1399,13 +1477,14 @@ function exportAiPromptJson(){
     return { prompt: pText, photos };
   });
   const baseName = ($("#promptName") && $("#promptName").value.trim()) || "AI生成提示词";
+  const seamless = aiSeamlessMergeOn() && segObjs.length > 1;
   const payload = {
     name: baseName,
     title: baseName.slice(0, 18),
     mode: state.mode,
     frames: currentFrames(),
-    merge: !!state.merge,
-    chain_continue: !!state.chainContinue,
+    merge: !!state.merge || seamless,
+    chain_continue: !!state.chainContinue || seamless,
     photos: validMain,
     segments: segObjs,
   };
@@ -1717,6 +1796,20 @@ function initAiPrompt(){
   if (exportBtn) exportBtn.onclick = exportAiPromptJson;
   const refCb = $("#aiUseRefLib");
   if (refCb) refCb.onchange = () => saveAiUseRefPref(refCb.checked);
+  const mergeCb = $("#aiMergeSegments");
+  if (mergeCb) {
+    mergeCb.checked = loadAiMergePref();
+    mergeCb.onchange = () => {
+      saveAiMergePref(mergeCb.checked);
+      updateAiMergeHint();
+      renderAiSegCards();
+      if (mergeCb.checked) {
+        const aiSegN = parseInt(($("#aiSegCount") || {}).value, 10) || 1;
+        applyAiSeamlessRenderSettings(Math.max(currentChainSegs(), aiSegN));
+      }
+    };
+    updateAiMergeHint();
+  }
   const refHintBtn = $("#aiRefLibHint");
   if (refHintBtn) refHintBtn.onclick = () => openAiConfigModal("ref");
   const segCount = $("#aiSegCount");

@@ -90,16 +90,25 @@ def style_presets_info():
     ]
 
 
-def _multi_segment_rules(count, frames, chain_continue):
+def _multi_segment_rules(count, frames, chain_continue, seamless_merge=False):
     if count <= 1:
         return ""
-    cont_rule = (
-        "- Segment 2+ must re-index shots from [Shot 1] and continue directly from the previous segment's ending state "
-        "(pose, action, camera, lighting, mood, dialogue flow). Do not contradict earlier segments."
-        if chain_continue
-        else "- Segments are generated independently (no video continuation), each starting from [Shot 1], "
-        "but keep subject definitions, appearance, wardrobe, and overall style consistent across segments."
-    )
+    if seamless_merge:
+        cont_rule = (
+            "- Seamless merge is ON: all segments are parts of ONE continuous take. Segment 2+ must continue directly "
+            "from the previous segment's final frame state (same pose/position, camera framing, lighting, ambience, "
+            "ongoing action phase and dialogue flow) with no reset, no cut at the boundary, and no repeated action or line."
+        )
+    elif chain_continue:
+        cont_rule = (
+            "- Segment 2+ must re-index shots from [Shot 1] and continue directly from the previous segment's ending state "
+            "(pose, action, camera, lighting, mood, dialogue flow). Do not contradict earlier segments."
+        )
+    else:
+        cont_rule = (
+            "- Segments are generated independently (no video continuation), each starting from [Shot 1], "
+            "but keep subject definitions, appearance, wardrobe, and overall style consistent across segments."
+        )
     return f"""
 
 Multi-segment output:
@@ -111,6 +120,25 @@ Multi-segment output:
 - Repeat the complete required sections in every segment, separated by blank lines; keep subject definitions, appearance, retention strength, and style consistent across segments.
 {cont_rule}
 - Each segment has its own reference-photo / voice mapping in the user message; use ONLY that segment's mapping when writing its prompt and never leave dangling <Picture N> tags.
+"""
+
+
+def _seamless_merge_rules(count, frames):
+    """分段视频合并（无缝衔接）规则：全片按一条连续长镜头拆分，段间零重叠、零重复、无跳变。"""
+    if count <= 1:
+        return ""
+    return f"""
+
+Seamless Segment Merge Mode (CRITICAL — the {count} segments will be rendered separately and merged back-to-back with ZERO overlap and ZERO gap; the merged result MUST look like ONE single continuous generation):
+- Treat the entire video as ONE continuous, uninterrupted take split into {count} equal parts of {duration_text(frames)} at exact frame boundaries. The boundary between segments must be invisible: no cut, no reset, no jump, no duplicated frames, no repeated action, and no restart of dialogue or music at any boundary.
+- Segment 1 establishes the scene and MUST end in the MIDDLE of an ongoing action/shot (never at a completed ending, never with a fade-out, black frame, freeze frame, "the end", or "final shot"), in a pose/position that segment 2 can continue directly.
+- Every segment after segment 1 MUST open at the EXACT final state of the previous segment: same subject positions and pose, same limb placement, same camera position/angle/lens/framing, same lighting and color palette, same wardrobe/prop state, same background, same ambient sound and music bed, and the SAME phase of the ongoing action. Do NOT re-introduce the characters or setting, do NOT reset to a new pose, do NOT cut to a new angle at the start, and do NOT repeat the setup.
+- Begin each segment's detailed_description (or integrated_multimodal_description) with the standard [Shot 1] marker followed immediately by one short sentence stating that it continues seamlessly from the previous moment and restating the exact current pose, positions, and camera state; then describe only the NEW progression that happens within this segment. End each segment with the exact state (pose, gaze, hand positions, camera framing) that the next segment will pick up.
+- Keep one continuous camera language across boundaries: same focal length, same camera side/axis, same movement direction and speed; only subtle continuous motion across the boundary. If a motivated cut is necessary, place it in the middle of a segment, NEVER at a segment boundary.
+- Dialogue continuity: NEVER repeat, restate, or re-say any line used in any earlier segment; every <d> line in the whole video must be unique. Never split a sentence across the boundary. Leave a short natural pause around the boundary, and let the conversation continue naturally from the previous segment's last line. Keep the same speaker, voice, and delivery tone across segments.
+- Audio continuity: overall_soundscape and non_diegetic_music must continue the same bed across segments — do NOT restart a music intro, change instruments/tempo/key, or drop to silence at a boundary. The first sound of segment 2+ must naturally follow the last sound of the previous segment.
+- Motion continuity: keep actions slow, continuous, and physically plausible across the boundary; avoid actions that complete exactly at the end of a segment or new actions that start abruptly at the beginning of the next.
+- Never write boundary-breaking transition words such as "cut to", "scene changes", "later", "next day", "meanwhile", "fade out", "fade in", "the end", or "final shot" at or near a segment boundary.
 """
 
 
@@ -225,11 +253,13 @@ def _anti_distortion_rules(eff_sec):
     )
 
 
-def build_h3_system_prompt(mode, frames, seg_count, target, chain_continue, style_preset="standard", optimize=False):
+def build_h3_system_prompt(mode, frames, seg_count, target, chain_continue, style_preset="standard", optimize=False, seamless_merge=False):
     preset_key = normalize_style_preset(style_preset)
     preset_extra = STYLE_PRESETS[preset_key]["extra_rules"]
     single_target = target != "all"
-    multi_rules = "" if single_target else _multi_segment_rules(seg_count, frames, chain_continue)
+    multi_rules = "" if single_target else _multi_segment_rules(seg_count, frames, chain_continue, seamless_merge=seamless_merge)
+    if seamless_merge and seg_count > 1:
+        multi_rules += _seamless_merge_rules(seg_count, frames)
     eff_sec = effective_seconds(frames)
     anti_distort = _anti_distortion_rules(eff_sec)
     two_person = _two_person_rules()
@@ -413,6 +443,11 @@ DELIVERY_CUE_RE = re.compile(
     r"whisper\w*|pause\w*|breath\w*|warm\w*|shy|hesitat\w*|affectionate|soothing|low[- ]volume|hushed)\b",
     re.I,
 )
+SEAMLESS_BOUNDARY_BAD_RE = re.compile(
+    r"\b(?:fade\s+out|fade\s+to\s+black|cut\s+to\s+black|the\s+end|final\s+shot|"
+    r"scene\s+changes?|next\s+day|meanwhile|fade\s+in|cut\s+to\s+a\s+new\s+scene)\b",
+    re.I,
+)
 
 REF_REQUIRED_HEADINGS = (
     "subject_definitions:",
@@ -499,7 +534,7 @@ def _dialogue_units(content):
     return cjk + words * 2
 
 
-def validate_h3_output(text, mode, frames, segs, target, truncated=False):
+def validate_h3_output(text, mode, frames, segs, target, truncated=False, seamless_merge=False):
     """对 AI 生成的 MiniMax-H3 提示词做非阻塞规范校验，返回提醒列表。"""
     warnings = []
     if truncated:
@@ -510,11 +545,46 @@ def validate_h3_output(text, mode, frames, segs, target, truncated=False):
     if target == "all" and len(segs) > 1 and len(chunks) != len(segs):
         warnings.append(f"分段数不一致：配置为 {len(segs)} 段，实际识别到 {len(chunks)} 段")
 
+    if target == "all" and len(segs) > 1:
+        seen_lines = {}
+        cross_dups = []
+        for idx, body, _seg in chunks:
+            for dm in DIALOGUE_CONTENT_RE.finditer(body or ""):
+                key = _normalize_dialogue_key(dm.group(1))
+                if not key:
+                    continue
+                first_idx = seen_lines.get(key)
+                if first_idx is None:
+                    seen_lines[key] = idx
+                elif first_idx != idx:
+                    text_d = dm.group(1).strip()
+                    pair = (first_idx, idx, text_d)
+                    if pair not in cross_dups:
+                        cross_dups.append(pair)
+        if cross_dups:
+            sample = "、".join(f"「{t[:20]}」（第 {a} 段与第 {b} 段）" for a, b, t in cross_dups[:3])
+            warnings.append(
+                f"跨段重复台词：{sample}；合并后像重复念同一句，请确保全片每句台词只出现一次"
+            )
+
     req_headings = REF_REQUIRED_HEADINGS if mode == "ref" else STD_REQUIRED_HEADINGS
 
     for idx, body, seg in chunks:
         prefix = f"第 {idx} 段：" if len(segs) > 1 else ""
         low = body.lower()
+
+        if seamless_merge and len(segs) > 1:
+            bad_hits = []
+            clean_body = DIALOGUE_AND_QUOTES_RE.sub(" ", body or "")
+            for m_bad in SEAMLESS_BOUNDARY_BAD_RE.finditer(clean_body):
+                w = " ".join(m_bad.group(0).split())
+                if w.lower() not in [x.lower() for x in bad_hits]:
+                    bad_hits.append(w)
+            if bad_hits:
+                warnings.append(
+                    f"{prefix}出现可能造成分段断点的结束/转场表述（{', '.join(bad_hits[:3])}）；"
+                    "分段视频合并开启时应停在动作进行中，避免淡出、黑场、切场或「the end」等收尾"
+                )
 
         missing = [h[:-1] for h in req_headings if h not in low]
         if missing:

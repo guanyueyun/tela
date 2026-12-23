@@ -200,15 +200,22 @@ def match_ai_poses(data):
     groups = load_poselib_groups()
     if not groups:
         raise ValueError("本地姿态库不可用，请确认 D:\\AI\\姿态库\\data\\pose-zh.json 是否存在")
-    cfg, mode, frames, segs, global_instruction, chain_continue, _target = _resolve_request_context(data)
+    cfg, mode, frames, segs, global_instruction, chain_continue, _target, seamless_merge = _resolve_request_context(data)
     if mode == "t2v":
         raise ValueError("文生视频模式无需姿势参考图")
     target_indices = _parse_target_indices(data, segs)
     if not global_instruction and not any(s["instruction"] or s["existing"] for s in segs):
         raise ValueError("请先填写整体描述或分段描述，再让 AI 匹配姿势参考图")
+    # 分段视频合并开启时，所有分段必须共用同一个姿势参考，避免段间身体位置/机位跳变
+    ask_indices = [target_indices[0]] if (seamless_merge and len(target_indices) > 1) else target_indices
 
     catalog_text = _build_pose_catalog_text(groups)
     angle_list_str = " / ".join(POSE_ANGLE_ORDER)
+    seamless_rule = (
+        "6. 分段视频合并已开启：全部目标分段必须共用同一个姿势参考（相同 key 与 angle），只输出第 1 个目标分段的匹配结果即可，保持全片身体位置与机位连续。\n"
+        if seamless_merge and len(target_indices) > 1
+        else ""
+    )
     system = (
         "你是视频分镜姿态匹配助手。你的任务是根据用户的整体描述与各分段描述，从给定的本地姿态库目录中，为每个目标分段挑选 1 个最贴合动作、体位与机位视角的姿势（key + angle）。\n\n"
         "严格要求：\n"
@@ -218,17 +225,18 @@ def match_ai_poses(data):
         "4. 多段连续场景应尽量为不同分段挑选不同且节奏递进的姿势，避免相邻分段重复同一个 key（除非描述明确要求保持同一体位）。\n"
         "5. 只输出纯 JSON 数组，不要 markdown 代码块，不要任何额外解释文字。格式：\n"
         '[{"index": 1, "key": "pair60_P001", "angle": "斜侧", "reason": "简短中文理由"}]\n'
+        + seamless_rule
     )
 
     user_lines = [
-        f"需要匹配姿势的目标分段编号：{', '.join(str(k) for k in target_indices)}",
+        f"需要匹配姿势的目标分段编号：{', '.join(str(k) for k in ask_indices)}",
         "",
         "整体描述：",
         global_instruction or "未填写",
         "",
         "各分段描述：",
     ]
-    target_set = set(target_indices)
+    target_set = set(ask_indices)
     for s in segs:
         idx = s["index"]
         mark = "【需匹配】" if idx in target_set else "（上下文参考，无需输出）"
@@ -239,13 +247,13 @@ def match_ai_poses(data):
         "本地姿态库目录（格式：key|体系|分类|姿势名称）：",
         catalog_text,
         "",
-        f"请为上述 {len(target_indices)} 个目标分段输出 JSON 数组。",
+        f"请为上述 {len(ask_indices)} 个目标分段输出 JSON 数组。",
     ]
     user = "\n".join(user_lines)
 
     log.info(
-        "AI 匹配姿势参考图开始: model=%s segs=%d targets=%s catalog_groups=%d",
-        cfg["model"], len(segs), target_indices, len(groups),
+        "AI 匹配姿势参考图开始: model=%s segs=%d targets=%s ask=%s seamless_merge=%s catalog_groups=%d",
+        cfg["model"], len(segs), target_indices, ask_indices, seamless_merge, len(groups),
     )
     text, _trunc = _chat_completion(cfg, system, user, AI_DESC_SINGLE_MAX_TOKENS)
     parsed = _extract_json_array(text)
@@ -279,8 +287,9 @@ def match_ai_poses(data):
         }
 
     matches = []
+    shared_pick = by_seg.get(ask_indices[0]) if (seamless_merge and ask_indices) else None
     for seg_no in target_indices:
-        picked = by_seg.get(seg_no)
+        picked = by_seg.get(seg_no) or shared_pick
         if not picked:
             continue
         g = picked["group"]

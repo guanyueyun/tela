@@ -161,6 +161,7 @@ def write_manifest(job, seg_dir, status, seg_files):
         "fade": 0.0,
         "merge": bool(job.merge),
         "chain_continue": bool(job.chain_continue),
+        "seamless": bool(getattr(job, "seamless", False)),
         "source": as_text(job.req.get("extend_source") or "").strip(),
         "final": job.out_name if status == "done" and job.merge else "",
         "segments": [{"index": i, "name": f.name} for i, f in enumerate(seg_files, 1)],

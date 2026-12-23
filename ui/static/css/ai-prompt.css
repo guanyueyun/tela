@@ -50,6 +50,7 @@
 .ai-voice-main{color:#8fe3ff}
 .ai-voice-sub{color:var(--muted);font-size:11px}
 .ai-seg-tag.auto-pose{border-style:dashed;border-color:rgba(202,152,255,.45);background:rgba(48,28,74,.35);color:#cfb2f0}
+.ai-merge-banner{border:1px solid rgba(127,224,255,.35);background:rgba(20,40,64,.45);color:#9fd8ff;border-radius:9px;padding:7px 10px;font-size:11.5px;line-height:1.55;flex:none}
 .ai-cfg-textarea{resize:vertical;min-height:68px;line-height:1.5;font-family:"Cascadia Mono",Consolas,monospace;font-size:12px}
 .ai-section{display:flex;flex-direction:column;gap:8px;flex:none}
 .ai-sec-grow{flex:1;min-height:0}

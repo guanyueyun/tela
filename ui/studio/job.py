@@ -50,6 +50,7 @@ class Job:
         if isinstance(c, str):
             c = c.strip().lower() in ("1", "true", "on", "yes")
         self.chain_continue = bool(c)
+        self.seamless = False
         self.title = as_text(req.get("title", "")).strip()[:80]
         self.outputs = []
         self.seg_index = 0
@@ -116,6 +117,25 @@ class Job:
 
     def parse(self, line):
         pref = self.seg_prefix()
+        m = re.search(r"\bshot i=(\d+)/(\d+)\s+frames=(\d+)", line)
+        if m:
+            i, n = int(m.group(1)), int(m.group(2))
+            self.seg_total = n
+            self.seg_index = min(n, i + 1) if i < n else n
+            self.percent = min(99.0, 100.0 * i / max(1, n))
+            self.local_percent = 0.0
+            self.units_done = 0
+            self.units_total = 0
+            self.windows = 1
+            self.steps = 0
+            self.phase = (
+                f"第 {i}/{n} 段 · 完成"
+                if i >= n
+                else f"第 {i}/{n} 段 · 完成，准备第 {i + 1} 段…"
+            )
+            if not self.cancelled:
+                self.status = "running"
+            return
         m = re.search(r"window_step phase=(\w+) window=(\d+)/(\d+) step=(\d+)/(\d+)", line)
         if m:
             _, wi, wn, st, sn = m.groups()

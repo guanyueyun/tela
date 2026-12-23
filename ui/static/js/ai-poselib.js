@@ -225,9 +225,14 @@ async function runAiMatchPoses(targetOrIndices, opts){
   } else {
     targetIndices = [parseInt(targetOrIndices, 10)].filter(n => Number.isFinite(n) && n >= 1);
   }
+  // 分段视频合并开启时，全部分段共用同一个姿势参考，保持身体位置与机位连续
+  const seamlessOn = typeof aiSeamlessMergeOn === "function" && aiSeamlessMergeOn();
+  if (seamlessOn && payload.segments.length > 1) {
+    targetIndices = payload.segments.map(s => s.index);
+  }
   if (!targetIndices.length) return { ok: true, matched: 0, requested: 0, error: "" };
 
-  if (!silent && targetOrIndices === "all") {
+  if (!silent && (targetOrIndices === "all" || seamlessOn)) {
     const already = targetIndices.filter(idx => segHasPosePhoto(idx));
     if (already.length) {
       const ok = await uiConfirm({
