@@ -17,7 +17,8 @@ html,body{margin:0;height:100%;background:
 header{display:flex;align-items:center;gap:14px;padding:14px 22px;border-bottom:1px solid var(--line);
   background:rgba(10,12,17,.72);backdrop-filter:blur(10px);position:sticky;top:0;z-index:10}
 .logo{width:34px;height:34px;border-radius:10px;background:linear-gradient(135deg,var(--accent),var(--accent2));
-  display:grid;place-items:center;font-weight:800;font-size:17px;color:#fff;box-shadow:0 6px 18px rgba(91,140,255,.35)}
+  display:grid;place-items:center;font-weight:800;font-size:17px;color:#fff;box-shadow:0 6px 18px rgba(91,140,255,.35);overflow:hidden}
+.logo img{width:100%;height:100%;display:block;border-radius:inherit;object-fit:cover}
 .brand{font-size:17px;font-weight:700;letter-spacing:.3px}
 .brand small{display:block;font-size:11px;color:var(--muted);font-weight:400;letter-spacing:.5px}
 .badges{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}

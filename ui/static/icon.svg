@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Tela Studio">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#111b3a"/>
+      <stop offset="0.48" stop-color="#0a1022"/>
+      <stop offset="1" stop-color="#1a1033"/>
+    </linearGradient>
+    <radialGradient id="glowBlue" cx="0.18" cy="0.1" r="0.88">
+      <stop offset="0" stop-color="#5b8cff" stop-opacity="0.64"/>
+      <stop offset="0.5" stop-color="#5b8cff" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#5b8cff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowPurple" cx="0.9" cy="0.92" r="0.78">
+      <stop offset="0" stop-color="#a06bff" stop-opacity="0.58"/>
+      <stop offset="0.55" stop-color="#a06bff" stop-opacity="0.14"/>
+      <stop offset="1" stop-color="#a06bff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowTeal" cx="0.08" cy="0.98" r="0.62">
+      <stop offset="0" stop-color="#3ee0cf" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#3ee0cf" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="tFill" x1="140" y1="138" x2="330" y2="392" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.45" stop-color="#e7f0ff"/>
+      <stop offset="1" stop-color="#a9c4ff"/>
+    </linearGradient>
+    <linearGradient id="badgeFill" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#6ea8ff"/>
+      <stop offset="0.52" stop-color="#8b6bff"/>
+      <stop offset="1" stop-color="#4de2d0"/>
+    </linearGradient>
+    <linearGradient id="borderGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.42"/>
+      <stop offset="0.48" stop-color="#ffffff" stop-opacity="0.08"/>
+      <stop offset="1" stop-color="#b58cff" stop-opacity="0.38"/>
+    </linearGradient>
+    <linearGradient id="shine" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.13"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="tShadow" x="-40%" y="-40%" width="180%" height="180%">
+      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#020614" flood-opacity="0.55"/>
+    </filter>
+    <filter id="tGlow" x="-55%" y="-55%" width="210%" height="210%">
+      <feGaussianBlur stdDeviation="24"/>
+    </filter>
+    <filter id="badgeShadow" x="-55%" y="-55%" width="210%" height="210%">
+      <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#030616" flood-opacity="0.55"/>
+    </filter>
+    <filter id="starGlow" x="-120%" y="-120%" width="340%" height="340%">
+      <feGaussianBlur stdDeviation="6" result="b"/>
+      <feMerge>
+        <feMergeNode in="b"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <clipPath id="roundClip">
+      <rect width="512" height="512" rx="116"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#roundClip)">
+    <rect width="512" height="512" fill="url(#bg)"/>
+    <rect width="512" height="512" fill="url(#glowBlue)"/>
+    <rect width="512" height="512" fill="url(#glowPurple)"/>
+    <rect width="512" height="512" fill="url(#glowTeal)"/>
+    <path d="M-40 388 L354 -36 L470 -8 L76 416 Z" fill="url(#shine)"/>
+    <path d="M-30 470 L500 24 L540 80 L10 526 Z" fill="#ffffff" opacity="0.035"/>
+  </g>
+
+  <rect x="10" y="10" width="492" height="492" rx="108" fill="none" stroke="url(#borderGrad)" stroke-width="4"/>
+
+  <g filter="url(#tShadow)">
+    <path d="M140 182 C140 160 158 142 180 142 H332 C354 142 372 160 372 182 C372 204 354 222 332 222 H294 V348 C294 370 276 388 256 388 C236 388 218 370 218 348 V222 H180 C158 222 140 204 140 182 Z"
+          fill="url(#badgeFill)" opacity="0.5" filter="url(#tGlow)"/>
+    <path d="M140 182 C140 160 158 142 180 142 H332 C354 142 372 160 372 182 C372 204 354 222 332 222 H294 V348 C294 370 276 388 256 388 C236 388 218 370 218 348 V222 H180 C158 222 140 204 140 182 Z"
+          fill="url(#tFill)"/>
+    <path d="M166 158 H330" fill="none" stroke="#ffffff" stroke-opacity="0.75" stroke-width="5" stroke-linecap="round"/>
+  </g>
+
+  <g filter="url(#badgeShadow)">
+    <circle cx="386" cy="374" r="64" fill="url(#badgeFill)"/>
+    <circle cx="386" cy="374" r="64" fill="none" stroke="#ffffff" stroke-opacity="0.38" stroke-width="3"/>
+    <circle cx="386" cy="374" r="55" fill="none" stroke="#ffffff" stroke-opacity="0.16" stroke-width="2"/>
+    <path d="M371 347 L371 401 L415 374 Z" fill="#ffffff"/>
+  </g>
+
+  <g filter="url(#starGlow)">
+    <path d="M420 98 C424 112 430 118 444 122 C430 126 424 132 420 146 C416 132 410 126 396 122 C410 118 416 112 420 98 Z" fill="#ffffff" opacity="0.95"/>
+    <circle cx="392" cy="92" r="5" fill="#b8d4ff" opacity="0.9"/>
+  </g>
+</svg>
